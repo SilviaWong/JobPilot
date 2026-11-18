@@ -25,6 +25,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+
 /**
  * 面试管理、日历导出与复盘转题库业务实现类
  */
@@ -39,19 +43,35 @@ public class InterviewServiceImpl extends ServiceImpl<InterviewMapper, Interview
     private final StandardQuestionMapper standardQuestionMapper;
     private final QuestionVariantMapper questionVariantMapper;
     private final ObjectMapper objectMapper;
+    private final Cache<String, Map<String, Object>> dashboardStatsCache;
+    private final Cache<String, Map<String, Object>> dashboardFunnelCache;
 
+    @Autowired
     public InterviewServiceImpl(InterviewMapper interviewMapper,
                                 JobMapper jobMapper,
                                 JobStatusLogMapper jobStatusLogMapper,
                                 StandardQuestionMapper standardQuestionMapper,
                                 QuestionVariantMapper questionVariantMapper,
-                                ObjectMapper objectMapper) {
+                                ObjectMapper objectMapper,
+                                @Autowired(required = false) @Qualifier("dashboardStatsCache") Cache<String, Map<String, Object>> dashboardStatsCache,
+                                @Autowired(required = false) @Qualifier("dashboardFunnelCache") Cache<String, Map<String, Object>> dashboardFunnelCache) {
         this.interviewMapper = interviewMapper;
         this.jobMapper = jobMapper;
         this.jobStatusLogMapper = jobStatusLogMapper;
         this.standardQuestionMapper = standardQuestionMapper;
         this.questionVariantMapper = questionVariantMapper;
         this.objectMapper = objectMapper;
+        this.dashboardStatsCache = dashboardStatsCache;
+        this.dashboardFunnelCache = dashboardFunnelCache;
+    }
+
+    private void invalidateDashboardCaches() {
+        if (dashboardStatsCache != null) {
+            dashboardStatsCache.invalidateAll();
+        }
+        if (dashboardFunnelCache != null) {
+            dashboardFunnelCache.invalidateAll();
+        }
     }
 
     @Override
@@ -211,6 +231,7 @@ public class InterviewServiceImpl extends ServiceImpl<InterviewMapper, Interview
             }
         }
 
+        invalidateDashboardCaches();
         return interview;
     }
 
@@ -230,6 +251,7 @@ public class InterviewServiceImpl extends ServiceImpl<InterviewMapper, Interview
 
         existing.setUpdatedAt(LocalDateTime.now());
         interviewMapper.updateById(existing);
+        invalidateDashboardCaches();
         return existing;
     }
 
@@ -254,6 +276,7 @@ public class InterviewServiceImpl extends ServiceImpl<InterviewMapper, Interview
                 job.setStatusUpdatedAt(LocalDateTime.now());
                 job.setUpdatedAt(LocalDateTime.now());
                 jobMapper.updateById(job);
+                invalidateDashboardCaches();
             }
         }
         return true;
@@ -261,7 +284,11 @@ public class InterviewServiceImpl extends ServiceImpl<InterviewMapper, Interview
 
     @Override
     public boolean deleteInterview(String id) {
-        return interviewMapper.deleteById(id) > 0;
+        boolean removed = interviewMapper.deleteById(id) > 0;
+        if (removed) {
+            invalidateDashboardCaches();
+        }
+        return removed;
     }
 
     private String formatIcsDate(LocalDateTime dateTime) {

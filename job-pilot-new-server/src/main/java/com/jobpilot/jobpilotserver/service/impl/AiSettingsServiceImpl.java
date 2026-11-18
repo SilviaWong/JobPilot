@@ -7,6 +7,10 @@ import com.jobpilot.jobpilotserver.mapper.AiSettingsMapper;
 import com.jobpilot.jobpilotserver.model.entity.AiSettings;
 import com.jobpilot.jobpilotserver.service.AiSettingsService;
 import com.jobpilot.jobpilotserver.strategy.llm.LlmClient;
+import com.jobpilot.jobpilotserver.common.exception.BusinessException;
+import com.jobpilot.jobpilotserver.common.result.ResultCode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -20,6 +24,8 @@ import java.util.*;
 @Service
 public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSettings> implements AiSettingsService {
 
+    private static final Logger log = LoggerFactory.getLogger(AiSettingsServiceImpl.class);
+
     private final AiSettingsMapper settingsMapper;
     private final LlmClient llmClient;
     private final ObjectMapper objectMapper;
@@ -30,8 +36,20 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
         this.objectMapper = objectMapper;
     }
 
+    private String maskApiKey(String key) {
+        if (key == null || key.isBlank()) return "";
+        if (key.length() <= 8) {
+            return "********";
+        }
+        return key.substring(0, 3) + "****" + key.substring(key.length() - 4);
+    }
+
+    private boolean isMaskedKey(String key) {
+        return key != null && key.contains("****");
+    }
+
     /**
-     * 获取系统 AI 大模型配置
+     * 获取系统 AI 大模型配置（API Key 脱敏返回）
      * 若数据库中暂无配置记录（首次使用），则会自动初始化一条默认配置（默认集成 DeepSeek 模型配置）。
      *
      * @return 包含 activeProfileId、profiles 列表等的 Map 对象
@@ -67,8 +85,18 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
         res.put("createdAt", settings.getCreatedAt());
         res.put("updatedAt", settings.getUpdatedAt());
         try {
-            // 将 JSON 字符串 profiles 反序列化为对象结构返回给前端
-            res.put("profiles", objectMapper.readValue(settings.getProfiles(), Object.class));
+            // 将 JSON 字符串 profiles 反序列化，并将 key 脱敏
+            List<Map<String, Object>> profileList = objectMapper.readValue(settings.getProfiles(), List.class);
+            List<Map<String, Object>> maskedProfiles = new ArrayList<>();
+            if (profileList != null) {
+                for (Map<String, Object> p : profileList) {
+                    Map<String, Object> copy = new HashMap<>(p);
+                    String rawKey = (String) copy.get("key");
+                    copy.put("key", maskApiKey(rawKey));
+                    maskedProfiles.add(copy);
+                }
+            }
+            res.put("profiles", maskedProfiles);
         } catch (Exception e) {
             res.put("profiles", new ArrayList<>());
         }
@@ -76,10 +104,37 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
     }
 
     /**
-     * 更新系统 AI 大模型配置
+     * 获取当前系统激活的真实 AI 模型连接配置 (供后端服务直接调用，包含真实非脱敏 Key)
+     */
+    @Override
+    public Map<String, String> getActiveProfile() {
+        AiSettings settings = settingsMapper.selectById("default");
+        if (settings == null) {
+            throw new BusinessException(ResultCode.AI_CONFIG_MISSING, "未找到 AI 模型配置");
+        }
+        String activeId = settings.getActiveProfileId();
+        try {
+            JsonNode profiles = objectMapper.readTree(settings.getProfiles());
+            if (profiles.isArray()) {
+                for (JsonNode p : profiles) {
+                    if (Objects.equals(p.path("id").asText(), activeId)) {
+                        Map<String, String> res = new HashMap<>();
+                        p.fields().forEachRemaining(entry -> res.put(entry.getKey(), entry.getValue().asText()));
+                        return res;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("Failed to parse AI profiles", e);
+        }
+        throw new BusinessException(ResultCode.AI_CONFIG_MISSING, "未找到激活的 AI Profile 配置");
+    }
+
+    /**
+     * 更新系统 AI 大模型配置（智能合并已脱敏未变更的 Key）
      *
      * @param body 前端提交的待更新参数，支持更新 activeProfileId、profiles
-     * @return 更新后的完整配置信息
+     * @return 更新后的脱敏完整配置信息
      */
     @Override
     public Map<String, Object> updateSettings(Map<String, Object> body) {
@@ -97,9 +152,42 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
         // 按需更新模型配置列表（序列化为 JSON 存储）
         if (body.containsKey("profiles")) {
             try {
-                settings.setProfiles(objectMapper.writeValueAsString(body.get("profiles")));
+                // 读取原已有 profiles 的 key 映射表
+                Map<String, String> existingKeysMap = new HashMap<>();
+                if (settings.getProfiles() != null) {
+                    try {
+                        JsonNode oldProfiles = objectMapper.readTree(settings.getProfiles());
+                        if (oldProfiles.isArray()) {
+                            for (JsonNode op : oldProfiles) {
+                                String id = op.path("id").asText();
+                                String oldKey = op.path("key").asText("");
+                                if (!id.isEmpty()) {
+                                    existingKeysMap.put(id, oldKey);
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+
+                List<?> incomingProfiles = (List<?>) body.get("profiles");
+                List<Map<String, Object>> normalizedProfiles = new ArrayList<>();
+                if (incomingProfiles != null) {
+                    for (Object item : incomingProfiles) {
+                        if (item instanceof Map) {
+                            Map<String, Object> pMap = new HashMap<>((Map<String, Object>) item);
+                            String id = (String) pMap.get("id");
+                            String key = (String) pMap.get("key");
+                            if (isMaskedKey(key)) {
+                                // 前端未修改 key，保留数据库已有真实 key
+                                pMap.put("key", existingKeysMap.getOrDefault(id, ""));
+                            }
+                            normalizedProfiles.add(pMap);
+                        }
+                    }
+                }
+                settings.setProfiles(objectMapper.writeValueAsString(normalizedProfiles));
             } catch (Exception e) {
-                // 忽略序列化异常
+                log.error("Failed to serialize profiles in updateSettings", e);
             }
         }
         settings.setUpdatedAt(LocalDateTime.now());
@@ -118,7 +206,7 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
      * 测试大模型 (LLM) 接口的连通性
      * <p>
      * 支持使用前端临时传入的 url/key/model 进行测试；
-     * 若未传参则回退使用当前系统激活 (active) 的 Profile 配置进行测试。
+     * 若传入了脱敏 key 或未传参则回退使用真实 Key / 当前系统激活的 Profile 配置进行测试。
      *
      * @param body 请求参数，可选包含 url、key、model
      * @return 连通成功信息及大模型的简短响应
@@ -129,27 +217,33 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
         String key = body.get("key") != null ? (String) body.get("key") : "";
         String model = body.get("model") != null ? (String) body.get("model") : "";
 
-        // 若前端没有显式传递参数，则从数据库中读取当前激活的配置项进行测试
-        if (url.isEmpty() || key.isEmpty() || model.isEmpty()) {
+        // 如果传入了脱敏 key，从数据库中恢复真实 key
+        if (isMaskedKey(key)) {
             AiSettings settings = settingsMapper.selectById("default");
-            if (settings != null) {
+            if (settings != null && settings.getProfiles() != null) {
                 try {
                     JsonNode profiles = objectMapper.readTree(settings.getProfiles());
-                    String activeId = settings.getActiveProfileId();
                     if (profiles.isArray()) {
                         for (JsonNode p : profiles) {
-                            if (activeId.equals(p.path("id").asText())) {
-                                url = p.path("url").asText();
-                                key = p.path("key").asText();
-                                model = p.path("model").asText();
+                            String pKey = p.path("key").asText("");
+                            String pUrl = p.path("url").asText("");
+                            String pModel = p.path("model").asText("");
+                            if (maskApiKey(pKey).equals(key) || (pUrl.equals(url) && pModel.equals(model))) {
+                                key = pKey;
                                 break;
                             }
                         }
                     }
-                } catch (Exception e) {
-                    // 解析异常跳过
-                }
+                } catch (Exception ignored) {}
             }
+        }
+
+        // 若前端没有显式传递参数，则从数据库中读取当前激活的配置项进行测试
+        if (url.isEmpty() || key.isEmpty() || model.isEmpty()) {
+            Map<String, String> activeProfile = getActiveProfile();
+            if (url.isEmpty()) url = activeProfile.getOrDefault("url", "");
+            if (key.isEmpty()) key = activeProfile.getOrDefault("key", "");
+            if (model.isEmpty()) model = activeProfile.getOrDefault("model", "");
         }
 
         // 校验三要素是否完备

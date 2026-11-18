@@ -49,6 +49,11 @@ public class JobController {
         return Result.success(data, total, hasMore);
     }
 
+    @GetMapping("/kanban")
+    public Result<List<com.jobpilot.jobpilotserver.model.vo.JobDetailVO>> getKanbanJobs() {
+        return Result.success(jobService.getKanbanJobs());
+    }
+
     @GetMapping("/{id}")
     public Result<Job> getJobById(@PathVariable String id) {
         Job job = jobService.getById(id);

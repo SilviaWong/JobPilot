@@ -11,8 +11,8 @@ spring:
     name: job-pilot-server
   datasource:
     driver-class-name: org.sqlite.JDBC
-    # 优先读取环境变量 DB_PATH，若未设置则读取 JobPilot 独立专属数据库
-    url: jdbc:sqlite:${DB_PATH:/Users/wangyanan/Projects2/JobPilot/data/jobpilot.db}?journal_mode=WAL&busy_timeout=10000&synchronous=NORMAL
+    # 优先读取环境变量 DB_PATH，若未设置则默认指向 JobPilot 独立专属数据库
+    url: jdbc:sqlite:${DB_PATH:../data/jobpilot.db}?journal_mode=WAL&busy_timeout=10000&synchronous=NORMAL
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2

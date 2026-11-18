@@ -133,9 +133,10 @@ const activeMenu = computed(() => {
   if (route.path.startsWith('/kanban')) return '/kanban'
   if (route.path.startsWith('/interviews')) return '/interviews'
   if (route.path.startsWith('/blacklist')) return '/blacklist'
-  if (route.path.startsWith('/ai')) return '/ai'
+  if (route.path.startsWith('/ai/resume')) return '/ai/resume'
+  if (route.path.startsWith('/ai/model')) return '/ai/model'
   if (route.path.startsWith('/questions')) return '/questions'
-  return '/jobs'
+  return route.path
 })
 </script>
 

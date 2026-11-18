@@ -15,7 +15,9 @@
                 placeholder="搜索职位或公司" 
                 clearable 
                 style="width: 180px" 
-                @change="() => fetchJobs(false)"
+                @input="onSearchInput"
+                @clear="() => fetchJobs(false)"
+                @keyup.enter="() => fetchJobs(false)"
               />
               <el-select v-model="platformFilter" placeholder="全部平台" style="width: 120px" @change="() => fetchJobs(false)">
                 <el-option label="全部平台" value="all"></el-option>
@@ -488,6 +490,13 @@ const platformFilter = ref('all')
 const cityFilter = ref('all')
 const educationFilter = ref('all')
 const keywordFilter = ref('')
+let searchDebounceTimer = null
+const onSearchInput = () => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  searchDebounceTimer = setTimeout(() => {
+    fetchJobs(false)
+  }, 350)
+}
 const aiDiagnosisFilter = ref('all')
 const salaryFilter = ref('all')
 const lifecycleFilter = ref('all')

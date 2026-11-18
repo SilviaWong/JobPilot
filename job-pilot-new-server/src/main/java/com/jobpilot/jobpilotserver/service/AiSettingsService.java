@@ -9,4 +9,5 @@ public interface AiSettingsService extends IService<AiSettings> {
     Map<String, Object> getSettings();
     Map<String, Object> updateSettings(Map<String, Object> body);
     String testAiConnection(Map<String, Object> body);
+    Map<String, String> getActiveProfile();
 }

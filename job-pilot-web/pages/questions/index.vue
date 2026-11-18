@@ -31,10 +31,10 @@
         <div class="filter-toolbar">
           <div class="tier-selector">
             <el-radio-group v-model="selectedTier" @change="handleSearch">
-              <el-radio-button label="all">全部 ({{ tierStats.all || total }})</el-radio-button>
-              <el-radio-button label="T1-必考">🔥 T1-必考 ({{ tierStats.t1 || 0 }})</el-radio-button>
-              <el-radio-button label="T2-进阶">⚡ T2-进阶 ({{ tierStats.t2 || 0 }})</el-radio-button>
-              <el-radio-button label="T3-长尾">☕ T3-长尾 ({{ tierStats.t3 || 0 }})</el-radio-button>
+              <el-radio-button value="all" label="all">全部 ({{ tierStats.all || total }})</el-radio-button>
+              <el-radio-button value="T1-必考" label="T1-必考">🔥 T1-必考 ({{ tierStats.t1 || 0 }})</el-radio-button>
+              <el-radio-button value="T2-进阶" label="T2-进阶">⚡ T2-进阶 ({{ tierStats.t2 || 0 }})</el-radio-button>
+              <el-radio-button value="T3-长尾" label="T3-长尾">☕ T3-长尾 ({{ tierStats.t3 || 0 }})</el-radio-button>
             </el-radio-group>
           </div>
 
@@ -218,9 +218,9 @@
 
         <el-form-item label="优先级 / 梯队 (Tier)">
           <el-radio-group v-model="formData.tier">
-            <el-radio-button label="T1-必考">🔥 T1-必考 (高频必考)</el-radio-button>
-            <el-radio-button label="T2-进阶">⚡ T2-进阶 (技术深度)</el-radio-button>
-            <el-radio-button label="T3-长尾">☕ T3-长尾 (冷门常识)</el-radio-button>
+            <el-radio-button value="T1-必考" label="T1-必考">🔥 T1-必考 (高频必考)</el-radio-button>
+            <el-radio-button value="T2-进阶" label="T2-进阶">⚡ T2-进阶 (技术深度)</el-radio-button>
+            <el-radio-button value="T3-长尾" label="T3-长尾">☕ T3-长尾 (冷门常识)</el-radio-button>
           </el-radio-group>
         </el-form-item>
         

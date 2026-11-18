@@ -88,12 +88,30 @@ public class QuestionServiceImpl extends ServiceImpl<StandardQuestionMapper, Sta
 
         // 1. 深度关键词模糊检索（匹配标准题标题、核心考点、通用标签、分类标签，以及其关联的所有变体真题）
         if (keyword != null && !keyword.trim().isEmpty()) {
-            String kw = keyword.trim().replace("'", "''");
-            wrapper.and(w -> w.like("title", kw)
-                    .or().like("tags", kw)
-                    .or().like("corePoints", kw)
-                    .or().like("categoryTags", kw)
-                    .or().inSql("id", "SELECT standardQuestionId FROM QuestionVariant WHERE title LIKE '%" + kw + "%'"));
+            String kw = keyword.trim();
+            List<String> matchedVariantQuestionIds = Collections.emptyList();
+            if (questionVariantMapper != null) {
+                com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.jobpilot.jobpilotserver.model.entity.QuestionVariant> vWrapper =
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<>();
+                vWrapper.select(com.jobpilot.jobpilotserver.model.entity.QuestionVariant::getStandardQuestionId)
+                        .like(com.jobpilot.jobpilotserver.model.entity.QuestionVariant::getTitle, kw);
+                matchedVariantQuestionIds = questionVariantMapper.selectList(vWrapper).stream()
+                        .map(com.jobpilot.jobpilotserver.model.entity.QuestionVariant::getStandardQuestionId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+            }
+
+            final List<String> variantQIds = matchedVariantQuestionIds;
+            wrapper.and(w -> {
+                w.like("title", kw)
+                 .or().like("tags", kw)
+                 .or().like("corePoints", kw)
+                 .or().like("categoryTags", kw);
+                if (!variantQIds.isEmpty()) {
+                    w.or().in("id", variantQIds);
+                }
+            });
         }
 
         // 2. 技术领域维度筛选
@@ -232,21 +250,10 @@ public class QuestionServiceImpl extends ServiceImpl<StandardQuestionMapper, Sta
     @SuppressWarnings("unchecked")
     public String generateAiAnswer(String title, String corePoints) {
         // 1. 获取全局 AI 配置及当前激活的模型 Profile
-        Map<String, Object> settings = aiSettingsService.getSettings();
-        List<Map<String, Object>> profiles = (List<Map<String, Object>>) settings.get("profiles");
-        String activeProfileId = (String) settings.get("activeProfileId");
-        
-        String url = "", key = "", model = "";
-        if (profiles != null) {
-            for (Map<String, Object> p : profiles) {
-                if (activeProfileId != null && activeProfileId.equals(p.get("id"))) {
-                    url = (String) p.get("url");
-                    key = (String) p.get("key");
-                    model = (String) p.get("model");
-                    break;
-                }
-            }
-        }
+        Map<String, String> activeProfile = aiSettingsService.getActiveProfile();
+        String url = activeProfile.get("url");
+        String key = activeProfile.get("key");
+        String model = activeProfile.get("model");
 
         // 校验模型配置是否完整
         if (url == null || url.isEmpty() || key == null || key.isEmpty() || model == null || model.isEmpty()) {
@@ -277,26 +284,15 @@ public class QuestionServiceImpl extends ServiceImpl<StandardQuestionMapper, Sta
     @SuppressWarnings("unchecked")
     public Map<String, Object> batchAiAnswer() {
         // 1. 获取全局 AI 配置及当前激活的模型 Profile
-        Map<String, Object> settings = aiSettingsService.getSettings();
-        List<Map<String, Object>> profiles = (List<Map<String, Object>>) settings.get("profiles");
-        String activeProfileId = (String) settings.get("activeProfileId");
         String resume = resumeService != null ? resumeService.getResumeText() : "";
-
         if (resume == null || resume.trim().isEmpty()) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "请先在系统设置中完成个人简历设置");
         }
 
-        String url = "", key = "", model = "";
-        if (profiles != null) {
-            for (Map<String, Object> p : profiles) {
-                if (activeProfileId != null && activeProfileId.equals(p.get("id"))) {
-                    url = (String) p.get("url");
-                    key = (String) p.get("key");
-                    model = (String) p.get("model");
-                    break;
-                }
-            }
-        }
+        Map<String, String> activeProfile = aiSettingsService.getActiveProfile();
+        String url = activeProfile.get("url");
+        String key = activeProfile.get("key");
+        String model = activeProfile.get("model");
 
         if (url == null || url.isEmpty() || key == null || key.isEmpty() || model == null || model.isEmpty()) {
             throw new BusinessException(ResultCode.AI_CONFIG_MISSING, "当前激活的 AI 模型配置不完整");

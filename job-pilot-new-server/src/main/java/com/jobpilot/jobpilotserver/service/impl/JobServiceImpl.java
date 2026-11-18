@@ -56,6 +56,24 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
     private final JobNormalizerFactory jobNormalizerFactory;
     private final Cache<String, Set<String>> blacklistedCompanyCache;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Qualifier("dashboardStatsCache")
+    private Cache<String, Map<String, Object>> dashboardStatsCache;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Qualifier("dashboardFunnelCache")
+    private Cache<String, Map<String, Object>> dashboardFunnelCache;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Qualifier("companyPanoramaCache")
+    private Cache<String, List<Map<String, Object>>> companyPanoramaCache;
+
+    private void invalidateRelatedCaches() {
+        if (dashboardStatsCache != null) dashboardStatsCache.invalidateAll();
+        if (dashboardFunnelCache != null) dashboardFunnelCache.invalidateAll();
+        if (companyPanoramaCache != null) companyPanoramaCache.invalidateAll();
+    }
+
     public JobServiceImpl(JobMapper jobMapper,
                           AiJobResultMapper aiJobResultMapper,
                           CompanyMapper companyMapper,
@@ -154,9 +172,29 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
 
         // 5. 城市与地区过滤
         if (city != null && !"all".equalsIgnoreCase(city) && !city.isEmpty()) {
-            queryWrapper.and(w -> w.like("city", city)
-                    .or().eq("cityCode", city)
-                    .or().like("location", city));
+            if ("other".equalsIgnoreCase(city)) {
+                queryWrapper.notLike("city", "上海")
+                        .notLike("city", "北京")
+                        .notLike("city", "深圳")
+                        .notLike("city", "广州")
+                        .notLike("city", "杭州")
+                        .notLike("city", "南京")
+                        .notLike("city", "苏州");
+            } else {
+                String cityName = switch (city) {
+                    case "310100" -> "上海";
+                    case "330100" -> "杭州";
+                    case "440300" -> "深圳";
+                    case "320500" -> "苏州";
+                    case "110100" -> "北京";
+                    case "440100" -> "广州";
+                    case "320100" -> "南京";
+                    default -> city;
+                };
+                queryWrapper.and(w -> w.like("city", cityName)
+                        .or().eq("cityCode", city)
+                        .or().like("location", cityName));
+            }
         }
 
         // 6. 学历门槛过滤
@@ -174,9 +212,22 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             );
         }
 
-        // 8. 薪资区间过滤
+        // 8. 薪资区间过滤 (支持前端 0-10, 10-20 等区间及原有 under_15k 等格式)
         if (salaryFilter != null && !"all".equalsIgnoreCase(salaryFilter)) {
-            if ("under_15k".equalsIgnoreCase(salaryFilter)) {
+            if ("0-10".equalsIgnoreCase(salaryFilter)) {
+                queryWrapper.and(w -> w.le("salaryAvg", 10.0).or().le("salaryMax", 10.0));
+            } else if ("10-20".equalsIgnoreCase(salaryFilter)) {
+                queryWrapper.and(w -> w.ge("salaryAvg", 10.0).le("salaryAvg", 20.0)
+                        .or(w2 -> w2.ge("salaryMin", 10.0).le("salaryMin", 20.0)));
+            } else if ("20-30".equalsIgnoreCase(salaryFilter)) {
+                queryWrapper.and(w -> w.ge("salaryAvg", 20.0).le("salaryAvg", 30.0)
+                        .or(w2 -> w2.ge("salaryMin", 20.0).le("salaryMin", 30.0)));
+            } else if ("30-50".equalsIgnoreCase(salaryFilter)) {
+                queryWrapper.and(w -> w.ge("salaryAvg", 30.0).le("salaryAvg", 50.0)
+                        .or(w2 -> w2.ge("salaryMin", 30.0).le("salaryMin", 50.0)));
+            } else if ("50-999".equalsIgnoreCase(salaryFilter)) {
+                queryWrapper.and(w -> w.ge("salaryAvg", 50.0).or().ge("salaryMax", 50.0));
+            } else if ("under_15k".equalsIgnoreCase(salaryFilter)) {
                 queryWrapper.and(w -> w.le("salaryAvg", 15.0).or().le("salaryMin", 15.0));
             } else if ("15k_25k".equalsIgnoreCase(salaryFilter)) {
                 queryWrapper.ge("salaryAvg", 15.0).le("salaryAvg", 25.0);
@@ -187,16 +238,16 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             }
         }
 
-        // 9. 职位生命周期过滤
+        // 9. 职位生命周期过滤 (兼容前端 active_3d, new_30d, stale_60d 及 refresh_3d 等)
         if (lifecycleFilter != null && !"all".equalsIgnoreCase(lifecycleFilter)) {
             LocalDateTime now = LocalDateTime.now();
             if ("new_7d".equalsIgnoreCase(lifecycleFilter)) {
                 queryWrapper.ge("firstSeen", now.minusDays(7));
-            } else if ("active_30d".equalsIgnoreCase(lifecycleFilter)) {
-                queryWrapper.ge("lastSeen", now.minusDays(30));
-            } else if ("refresh_3d".equalsIgnoreCase(lifecycleFilter)) {
+            } else if ("active_3d".equalsIgnoreCase(lifecycleFilter) || "refresh_3d".equalsIgnoreCase(lifecycleFilter)) {
                 queryWrapper.ge("lastSeen", now.minusDays(3));
-            } else if ("long_term_60d".equalsIgnoreCase(lifecycleFilter)) {
+            } else if ("new_30d".equalsIgnoreCase(lifecycleFilter) || "active_30d".equalsIgnoreCase(lifecycleFilter)) {
+                queryWrapper.ge("lastSeen", now.minusDays(30));
+            } else if ("stale_60d".equalsIgnoreCase(lifecycleFilter) || "long_term_60d".equalsIgnoreCase(lifecycleFilter)) {
                 queryWrapper.le("firstSeen", now.minusDays(60));
             }
         }
@@ -220,13 +271,30 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             }
         }
 
-        // 12. 排序逻辑
-        if ("salaryAvgDesc".equalsIgnoreCase(sortBy)) {
+        // 12. 数据库级 AI 诊断状态过滤 (消除内存分页反模式，确保分页数量完全准确)
+        if (aiDiagnosisFilter != null && !"all".equalsIgnoreCase(aiDiagnosisFilter)) {
+            if ("diagnosed".equalsIgnoreCase(aiDiagnosisFilter)) {
+                queryWrapper.inSql("jobId", "SELECT jobId FROM AiJobResult");
+            } else if ("undiagnosed".equalsIgnoreCase(aiDiagnosisFilter)) {
+                queryWrapper.notInSql("jobId", "SELECT jobId FROM AiJobResult");
+            }
+        }
+
+        // 13. 排序逻辑 (全量对齐前端所有排序维度)
+        if ("salaryDesc".equalsIgnoreCase(sortBy) || "salaryAvgDesc".equalsIgnoreCase(sortBy)) {
             queryWrapper.orderByDesc("salaryAvg");
-        } else if ("salaryAvgAsc".equalsIgnoreCase(sortBy)) {
+        } else if ("salaryAsc".equalsIgnoreCase(sortBy) || "salaryAvgAsc".equalsIgnoreCase(sortBy)) {
             queryWrapper.orderByAsc("salaryAvg");
         } else if ("publishTime".equalsIgnoreCase(sortBy)) {
             queryWrapper.orderByDesc("firstSeen");
+        } else if ("updateTime".equalsIgnoreCase(sortBy)) {
+            queryWrapper.orderByDesc("lastSeen");
+        } else if ("firstSeen".equalsIgnoreCase(sortBy)) {
+            queryWrapper.orderByDesc("firstSeen");
+        } else if ("aiScoreDesc".equalsIgnoreCase(sortBy)) {
+            queryWrapper.last("ORDER BY (SELECT score FROM AiJobResult WHERE jobId = \"Job\".\"jobId\") DESC NULLS LAST, updatedAt DESC");
+        } else if ("aiScoreAsc".equalsIgnoreCase(sortBy)) {
+            queryWrapper.last("ORDER BY (SELECT score FROM AiJobResult WHERE jobId = \"Job\".\"jobId\") ASC NULLS LAST, updatedAt DESC");
         } else {
             queryWrapper.orderByDesc("updatedAt");
         }
@@ -307,19 +375,6 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             return vo;
         }).collect(Collectors.toList());
 
-        // 18. AI 诊断状态过滤（全部/已诊断/未诊断）
-        if (aiDiagnosisFilter != null && !"all".equalsIgnoreCase(aiDiagnosisFilter)) {
-            detailVOList = detailVOList.stream().filter(item -> {
-                AiJobResult r = item.getAiResult();
-                if ("diagnosed".equalsIgnoreCase(aiDiagnosisFilter)) {
-                    return r != null;
-                } else if ("undiagnosed".equalsIgnoreCase(aiDiagnosisFilter)) {
-                    return r == null;
-                }
-                return true;
-            }).collect(Collectors.toList());
-        }
-
         Map<String, Object> res = new HashMap<>();
         res.put("data", detailVOList);
         res.put("total", resultPage.getTotal());
@@ -377,6 +432,7 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             jobStatusLogMapper.insert(statusLog);
         }
 
+        invalidateRelatedCaches();
         return job;
     }
 
@@ -403,6 +459,7 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         }
         job.setUpdatedAt(LocalDateTime.now());
         jobMapper.updateById(job);
+        invalidateRelatedCaches();
         return job;
     }
 
@@ -414,7 +471,11 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      */
     @Override
     public boolean deleteJob(String id) {
-        return jobMapper.deleteById(id) > 0;
+        boolean ok = jobMapper.deleteById(id) > 0;
+        if (ok) {
+            invalidateRelatedCaches();
+        }
+        return ok;
     }
 
     /**
@@ -453,7 +514,11 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         if (isHidden != null) updateWrapper.set(Job::getIsHidden, isHidden);
         if (tagsJson != null) updateWrapper.set(Job::getTags, tagsJson);
 
-        return jobMapper.update(null, updateWrapper);
+        int count = jobMapper.update(null, updateWrapper);
+        if (count > 0) {
+            invalidateRelatedCaches();
+        }
+        return count;
     }
 
     /**
@@ -465,25 +530,18 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
     @Override
     public int batchDelete(List<String> ids) {
         if (ids == null || ids.isEmpty()) return 0;
-        return jobMapper.deleteBatchIds(ids);
+        int count = jobMapper.deleteBatchIds(ids);
+        if (count > 0) {
+            invalidateRelatedCaches();
+        }
+        return count;
     }
 
     /**
      * 获取当前系统激活的 AI 模型连接配置
      */
     private Map<String, String> getActiveAiProfile() {
-        Map<String, Object> settings = aiSettingsService.getSettings();
-        String activeId = (String) settings.get("activeProfileId");
-        List<Map<String, String>> profiles = (List<Map<String, String>>) settings.get("profiles");
-
-        if (profiles != null) {
-            for (Map<String, String> p : profiles) {
-                if (Objects.equals(p.get("id"), activeId)) {
-                    return p;
-                }
-            }
-        }
-        throw new BusinessException(ResultCode.AI_CONFIG_MISSING, "未找到激活的 AI Profile 配置");
+        return aiSettingsService.getActiveProfile();
     }
 
     /**
@@ -814,5 +872,63 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         if (org.springframework.util.StringUtils.hasText(desc)) return desc;
         desc = node.path("jobDescription").asText();
         return desc != null ? desc : "";
+    }
+
+    /**
+     * 专属轻量高效查询投递看板涉及的全部职位（彻底消除前端 1000 条硬编码截断问题）
+     */
+    @Override
+    public List<JobDetailVO> getKanbanJobs() {
+        QueryWrapper<Job> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("isHidden", false)
+                .and(w -> w.in("applyStatus", List.of("to-apply", "applied", "interview-1", "interview-2", "offer"))
+                        .or().in("status", List.of("to-apply", "applied", "interview-1", "interview-2", "offer"))
+                        .or().eq("isFavorited", true));
+        queryWrapper.orderByDesc("updatedAt");
+        List<Job> records = jobMapper.selectList(queryWrapper);
+        if (records == null || records.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<String> jobIds = records.stream().map(Job::getJobId).collect(Collectors.toList());
+
+        Map<String, AiJobResult> aiResultMap = new HashMap<>();
+        if (!jobIds.isEmpty()) {
+            QueryWrapper<AiJobResult> aiWrapper = new QueryWrapper<>();
+            aiWrapper.in("jobId", jobIds);
+            aiJobResultMapper.selectList(aiWrapper).forEach(r -> aiResultMap.put(r.getJobId(), r));
+        }
+
+        Map<String, Company> companyMap = new HashMap<>();
+        List<String> compNames = records.stream().map(Job::getCompanyName).filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        if (!compNames.isEmpty()) {
+            QueryWrapper<Company> companyQueryWrapper = new QueryWrapper<>();
+            companyQueryWrapper.in("companyName", compNames);
+            companyMapper.selectList(companyQueryWrapper).forEach(c -> companyMap.put(c.getSourcePlatform() + "_" + c.getCompanyName(), c));
+        }
+
+        return records.stream().map(job -> {
+            JobDetailVO vo = new JobDetailVO();
+            vo.setId(job.getId());
+            vo.setJobId(job.getJobId());
+            vo.setTitle(job.getTitle());
+            vo.setCompanyName(job.getCompanyName());
+            vo.setCompanyFullName(job.getCompanyFullName());
+            vo.setSalary(job.getSalary());
+            vo.setLocation(job.getLocation());
+            vo.setEducation(job.getEducation());
+            vo.setPlatform(job.getPlatform());
+            String effectiveStatus = job.getApplyStatus() != null && !"none".equalsIgnoreCase(job.getApplyStatus()) ? job.getApplyStatus() : job.getStatus();
+            vo.setStatus(effectiveStatus);
+            vo.setIsFavorited(job.getIsFavorited());
+            vo.setIsHidden(job.getIsHidden());
+            vo.setTags(job.getTags());
+            vo.setCreatedAt(job.getCreatedAt());
+            vo.setUpdatedAt(job.getUpdatedAt());
+
+            vo.setCompany(companyMap.get(job.getPlatform() + "_" + job.getCompanyName()));
+            vo.setAiResult(aiResultMap.get(job.getJobId()));
+            return vo;
+        }).collect(Collectors.toList());
     }
 }

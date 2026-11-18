@@ -27,4 +27,5 @@ public interface JobService extends IService<Job> {
     Map<String, Object> generateGreeting(String jobId);
     Map<String, Object> predictQuestions(String jobId);
     Map<String, Object> gapAnalysis(String jobId, String resumeProfileId);
+    List<com.jobpilot.jobpilotserver.model.vo.JobDetailVO> getKanbanJobs();
 }

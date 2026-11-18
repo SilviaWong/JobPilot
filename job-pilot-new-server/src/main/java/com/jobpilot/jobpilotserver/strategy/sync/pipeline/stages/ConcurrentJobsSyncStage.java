@@ -6,6 +6,7 @@ import com.jobpilot.jobpilotserver.mapper.JobMapper;
 import com.jobpilot.jobpilotserver.model.entity.Job;
 import com.jobpilot.jobpilotserver.strategy.sync.pipeline.SyncContext;
 import com.jobpilot.jobpilotserver.strategy.sync.pipeline.SyncStage;
+import com.jobpilot.jobpilotserver.util.SalaryParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -172,11 +173,23 @@ public class ConcurrentJobsSyncStage implements SyncStage {
         int updateCount = 0;
         LocalDateTime now = LocalDateTime.now();
         for (Job job : allJobs) {
+            SalaryParser.SalaryRange salaryRange = SalaryParser.parse(job.getSalary());
+            if (salaryRange != null) {
+                job.setSalaryMin(salaryRange.minK);
+                job.setSalaryMax(salaryRange.maxK);
+                job.setSalaryAvg((salaryRange.minK + salaryRange.maxK) / 2.0);
+            }
+
             Job existing = jobMapper.selectOne(new LambdaQueryWrapper<Job>().eq(Job::getJobId, job.getJobId()));
             if (existing != null) {
                 existing.setTitle(job.getTitle());
                 existing.setCompanyName(job.getCompanyName());
                 existing.setSalary(job.getSalary());
+                if (salaryRange != null) {
+                    existing.setSalaryMin(salaryRange.minK);
+                    existing.setSalaryMax(salaryRange.maxK);
+                    existing.setSalaryAvg((salaryRange.minK + salaryRange.maxK) / 2.0);
+                }
                 existing.setLocation(job.getLocation());
                 existing.setPlatform(job.getPlatform());
                 existing.setRawData(job.getRawData());
@@ -196,11 +209,15 @@ public class ConcurrentJobsSyncStage implements SyncStage {
                 if (job.getUpdateDate() != null) existing.setUpdateDate(job.getUpdateDate());
                 if (job.getIsHeadhunter() != null) existing.setIsHeadhunter(job.getIsHeadhunter());
                 if (job.getClientCompanyName() != null) existing.setClientCompanyName(job.getClientCompanyName());
+                existing.setLastSeen(now);
                 existing.setUpdatedAt(now);
                 jobMapper.updateById(existing);
             } else {
                 job.setId(UUID.randomUUID().toString());
-                job.setStatus("active");
+                job.setStatus("normal");
+                job.setApplyStatus("none");
+                job.setFirstSeen(now);
+                job.setLastSeen(now);
                 job.setCreatedAt(now);
                 job.setUpdatedAt(now);
                 jobMapper.insert(job);

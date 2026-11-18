@@ -16,8 +16,15 @@ import com.jobpilot.jobpilotserver.util.AiResponseParser;
 
 @Component
 public class LlmClient {
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public LlmClient() {
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(10000);
+        factory.setReadTimeout(90000);
+        this.restTemplate = new RestTemplate(factory);
+    }
 
     public AiResponseParser.ExtractedAiResponse callAiWithReasoning(String systemPrompt, String userPrompt, String apiUrl, String apiKey, String model) throws Exception {
         String finalUrl = apiUrl.trim();

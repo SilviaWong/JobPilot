@@ -95,17 +95,17 @@ const columns = [
 const fetchJobs = async () => {
   loading.value = true
   try {
-    // 增加 pageSize 确保能拉取所有看板相关的职位
-    const res = await $fetch('/api/jobs?status=all&pageSize=1000')
+    // 调用看板专用轻量级接口，避免拉取万级全量数据及 1000 条分页截断问题
+    const res = await $fetch('/api/jobs/kanban')
     if (res.success) {
       const kanbanStatuses = columns.map(c => c.id)
       
       const processedJobs = res.data.map(j => {
-        // 参考扩展程序逻辑：如果没有看板状态，但被收藏了，默认进 'to-apply' (待投递)
-        if (!kanbanStatuses.includes(j.status) && j.isFavorited) {
-          return { ...j, status: 'to-apply' }
+        let effectiveStatus = kanbanStatuses.includes(j.status) ? j.status : j.applyStatus
+        if (!kanbanStatuses.includes(effectiveStatus) && j.isFavorited) {
+          effectiveStatus = 'to-apply'
         }
-        return j
+        return { ...j, status: effectiveStatus }
       })
 
       // Filter out jobs that don't belong in the kanban

@@ -17,11 +17,15 @@ import com.jobpilot.jobpilotserver.strategy.sync.company.CompanyProcessorFactory
 import com.jobpilot.jobpilotserver.strategy.sync.company.CompanyProcessorStrategy;
 import com.jobpilot.jobpilotserver.strategy.sync.job.JobExtractResultDTO;
 import com.jobpilot.jobpilotserver.strategy.sync.job.JobExtractorFactory;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.jobpilot.jobpilotserver.model.vo.CompanyPanoramaVO;
 import com.jobpilot.jobpilotserver.strategy.sync.job.JobExtractorStrategy;
 import com.jobpilot.jobpilotserver.strategy.sync.pipeline.SyncPipelineExecutor;
 import com.jobpilot.jobpilotserver.util.CompanyNameCleaner;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,7 +57,11 @@ public class DataSyncServiceImpl implements DataSyncService {
     private final CompanyMapper companyMapper;
     private final ZhilianEnrichmentCacheMapper zhilianCacheMapper;
     private final ObjectMapper objectMapper;
+    private final Cache<String, Map<String, Object>> dashboardStatsCache;
+    private final Cache<String, Map<String, Object>> dashboardFunnelCache;
+    private final Cache<String, CompanyPanoramaVO> companyPanoramaCache;
 
+    @Autowired
     public DataSyncServiceImpl(SyncPipelineExecutor syncPipelineExecutor,
                                JobExtractorFactory jobExtractorFactory,
                                CompanyProcessorFactory companyProcessorFactory,
@@ -61,7 +69,10 @@ public class DataSyncServiceImpl implements DataSyncService {
                                JobMapper jobMapper,
                                CompanyMapper companyMapper,
                                ZhilianEnrichmentCacheMapper zhilianCacheMapper,
-                               ObjectMapper objectMapper) {
+                               ObjectMapper objectMapper,
+                               @Autowired(required = false) @Qualifier("dashboardStatsCache") Cache<String, Map<String, Object>> dashboardStatsCache,
+                               @Autowired(required = false) @Qualifier("dashboardFunnelCache") Cache<String, Map<String, Object>> dashboardFunnelCache,
+                               @Autowired(required = false) @Qualifier("companyPanoramaCache") Cache<String, CompanyPanoramaVO> companyPanoramaCache) {
         this.syncPipelineExecutor = syncPipelineExecutor;
         this.jobExtractorFactory = jobExtractorFactory;
         this.companyProcessorFactory = companyProcessorFactory;
@@ -70,6 +81,21 @@ public class DataSyncServiceImpl implements DataSyncService {
         this.companyMapper = companyMapper;
         this.zhilianCacheMapper = zhilianCacheMapper;
         this.objectMapper = objectMapper;
+        this.dashboardStatsCache = dashboardStatsCache;
+        this.dashboardFunnelCache = dashboardFunnelCache;
+        this.companyPanoramaCache = companyPanoramaCache;
+    }
+
+    private void invalidateSyncCaches() {
+        if (dashboardStatsCache != null) {
+            dashboardStatsCache.invalidateAll();
+        }
+        if (dashboardFunnelCache != null) {
+            dashboardFunnelCache.invalidateAll();
+        }
+        if (companyPanoramaCache != null) {
+            companyPanoramaCache.invalidateAll();
+        }
     }
 
     /**
@@ -79,7 +105,9 @@ public class DataSyncServiceImpl implements DataSyncService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> syncAll(Map<String, Object> payload) {
-        return syncPipelineExecutor.execute(payload);
+        Map<String, Object> result = syncPipelineExecutor.execute(payload);
+        invalidateSyncCaches();
+        return result;
     }
 
     /**
@@ -271,6 +299,7 @@ public class DataSyncServiceImpl implements DataSyncService {
             }
         }
 
+        invalidateSyncCaches();
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("message", String.format("Successfully processed %d out of %d jobs.", processedCount, jobs.size()));
@@ -386,6 +415,7 @@ public class DataSyncServiceImpl implements DataSyncService {
             successCount++;
         }
 
+        invalidateSyncCaches();
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("message", String.format("Successfully processed %d out of %d companies.", successCount, companies.size()));
@@ -508,6 +538,7 @@ public class DataSyncServiceImpl implements DataSyncService {
                     .set(Job::getUpdatedAt, now));
         }
 
+        invalidateSyncCaches();
         Map<String, Object> res = new HashMap<>();
         res.put("success", true);
         res.put("message", String.format("Successfully processed %d out of %d job details.", successCount, details.size()));
