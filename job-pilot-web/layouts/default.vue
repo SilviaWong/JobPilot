@@ -44,6 +44,11 @@
           <el-icon><FileText /></el-icon>
           <span>简历管理</span>
         </el-menu-item>
+
+        <el-menu-item index="/ai/skills">
+          <el-icon><Sparkles /></el-icon>
+          <span>AI 技能库</span>
+        </el-menu-item>
         
         <el-menu-item index="/questions">
           <el-icon><BookOpen /></el-icon>
@@ -81,13 +86,13 @@
     </el-container>
 
     <!-- 悬浮唤起智能体按钮 -->
-    <div class="floating-copilot-btn" @click="openCopilot()" title="打开 Job Copilot 智能管家">
+    <button type="button" class="floating-copilot-btn" @click="openCopilot()" title="打开 Job Copilot 智能管家">
       <div class="floating-btn-inner">
         <Bot :size="20" class="copilot-icon" />
         <span class="copilot-text">Job Copilot</span>
         <span class="copilot-pulse"></span>
       </div>
-    </div>
+    </button>
 
     <!-- 全局挂载的 JobCopilotDrawer -->
     <JobCopilotDrawer ref="copilotDrawerRef" @open-job="handleOpenJob" />
@@ -134,6 +139,7 @@ const activeMenu = computed(() => {
   if (route.path.startsWith('/interviews')) return '/interviews'
   if (route.path.startsWith('/blacklist')) return '/blacklist'
   if (route.path.startsWith('/ai/resume')) return '/ai/resume'
+  if (route.path.startsWith('/ai/skills')) return '/ai/skills'
   if (route.path.startsWith('/ai/model')) return '/ai/model'
   if (route.path.startsWith('/questions')) return '/questions'
   return route.path
@@ -258,6 +264,8 @@ const activeMenu = computed(() => {
   right: 28px;
   bottom: 28px;
   z-index: 1000;
+  padding: 0;
+  font: inherit;
   cursor: pointer;
   border-radius: 30px;
   background: rgba(255, 255, 255, 0.88);

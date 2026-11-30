@@ -129,7 +129,6 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Plus, Edit, Delete, Wand2, Check, Info } from 'lucide-vue-next'
 import { ElMessage } from 'element-plus'
-import dayjs from 'dayjs'
 
 const skills = ref([])
 const loading = ref(false)

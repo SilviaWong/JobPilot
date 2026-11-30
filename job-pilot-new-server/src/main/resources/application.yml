@@ -12,11 +12,12 @@ spring:
   datasource:
     driver-class-name: org.sqlite.JDBC
     # 优先读取环境变量 DB_PATH，若未设置则默认指向 JobPilot 独立专属数据库
-    url: jdbc:sqlite:${DB_PATH:../data/jobpilot.db}?journal_mode=WAL&busy_timeout=10000&synchronous=NORMAL
+    url: jdbc:sqlite:${DB_PATH:../data/jobpilot.db}?journal_mode=WAL&busy_timeout=10000&synchronous=NORMAL&foreign_keys=ON
     hikari:
-      maximum-pool-size: 10
-      minimum-idle: 2
-      connection-init-sql: "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000; PRAGMA synchronous=NORMAL;"
+      # SQLite 为单写者引擎，本地单机场景保持单连接可彻底避免多连接事务升级导致的 SQLITE_BUSY 锁冲突
+      maximum-pool-size: 1
+      minimum-idle: 1
+      connection-init-sql: "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;"
       connection-timeout: 30000
       idle-timeout: 600000
       max-lifetime: 1800000
@@ -29,7 +30,6 @@ mybatis-plus:
   type-handlers-package: com.jobpilot.jobpilotserver.common.config
   configuration:
     map-underscore-to-camel-case: false
-    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
       id-type: assign_uuid
@@ -37,4 +37,4 @@ mybatis-plus:
 
 logging:
   level:
-    com.jobpilot: debug
+    com.jobpilot: info

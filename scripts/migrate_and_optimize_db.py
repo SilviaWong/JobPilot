@@ -12,8 +12,10 @@ import sys
 import sqlite3
 import time
 
-SOURCE_DB = "/Users/wangyanan/Projects2/job-dashboard-local/prisma/dev.db"
-TARGET_DIR = "/Users/wangyanan/Projects2/JobPilot/data"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
+SOURCE_DB = os.environ.get("JOBPILOT_SOURCE_DB", os.path.join(os.path.dirname(PROJECT_ROOT), "job-dashboard-local", "prisma", "dev.db"))
+TARGET_DIR = os.environ.get("JOBPILOT_TARGET_DIR", os.path.join(PROJECT_ROOT, "data"))
 TARGET_DB = os.path.join(TARGET_DIR, "jobpilot.db")
 
 DDL_SCHEMA = """

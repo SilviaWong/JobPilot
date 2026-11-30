@@ -215,7 +215,6 @@ public class InterviewServiceImpl extends ServiceImpl<InterviewMapper, Interview
 
                 if (!targetStatus.equals(job.getApplyStatus())) {
                     job.setApplyStatus(targetStatus);
-                    job.setStatus(targetStatus);
                     job.setStatusUpdatedAt(LocalDateTime.now());
                     job.setUpdatedAt(LocalDateTime.now());
                     jobMapper.updateById(job);

@@ -5,6 +5,9 @@
 		},
 		{
 			"path": "../job-dashboard-local"
+		},
+		{
+			"path": "../chrome_extensions/job-scraper"
 		}
 	],
 	"settings": {}

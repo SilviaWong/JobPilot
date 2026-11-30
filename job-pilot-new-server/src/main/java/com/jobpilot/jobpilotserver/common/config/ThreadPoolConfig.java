@@ -50,6 +50,8 @@ public class ThreadPoolConfig {
         executor.setKeepAliveSeconds(60);
         executor.setThreadNamePrefix("jobpilot-ai-");
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(30);
         executor.initialize();
         return executor;
     }

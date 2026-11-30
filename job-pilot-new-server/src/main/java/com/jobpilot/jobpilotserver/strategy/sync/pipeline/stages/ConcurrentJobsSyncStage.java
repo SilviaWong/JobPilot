@@ -84,8 +84,10 @@ public class ConcurrentJobsSyncStage implements SyncStage {
             if (payload.get("51job_scraped") instanceof List<?> j51Jobs) {
                 for (Object o : j51Jobs) {
                     if (o instanceof Map<?, ?> m) {
+                        Object rawJobId = m.get("jobId");
+                        if (rawJobId == null || String.valueOf(rawJobId).isBlank()) continue;
                         Job j = new Job();
-                        String jobId = String.valueOf(m.get("jobId"));
+                        String jobId = String.valueOf(rawJobId).trim();
                         j.setJobId(jobId);
                         j.setTitle((String) m.get("jobName"));
                         j.setCompanyName((String) m.get("companyName"));
@@ -93,11 +95,11 @@ public class ConcurrentJobsSyncStage implements SyncStage {
                         j.setLocation((String) m.get("jobArea"));
                         j.setEducation((String) m.get("degreeString"));
                         j.setExperience((String) m.get("workYearString"));
-                        j.setPlatform("前程无忧");
+                        j.setPlatform("51job");
                         j.setDataSource("51job_scraped");
                         try { j.setRawData(objectMapper.writeValueAsString(m)); } catch (Exception ignored) {}
                         list.add(j);
-                        if (jobId != null) threadSafeActiveIds.add(jobId);
+                        threadSafeActiveIds.add(jobId);
                     }
                 }
             }
@@ -110,8 +112,10 @@ public class ConcurrentJobsSyncStage implements SyncStage {
             if (payload.get("zhilian_scraped") instanceof List<?> zlJobs) {
                 for (Object o : zlJobs) {
                     if (o instanceof Map<?, ?> m) {
+                        Object rawJobId = m.get("jobId");
+                        if (rawJobId == null || String.valueOf(rawJobId).isBlank()) continue;
                         Job j = new Job();
-                        String jobId = String.valueOf(m.get("jobId"));
+                        String jobId = String.valueOf(rawJobId).trim();
                         j.setJobId(jobId);
                         j.setTitle((String) m.get("jobName"));
                         j.setCompanyName((String) m.get("companyName"));
@@ -120,11 +124,11 @@ public class ConcurrentJobsSyncStage implements SyncStage {
                         j.setEducation((String) m.get("education"));
                         j.setExperience((String) m.get("workingExp"));
                         j.setCity((String) m.get("city"));
-                        j.setPlatform("智联招聘");
+                        j.setPlatform("智联");
                         j.setDataSource("zhilian_scraped");
                         try { j.setRawData(objectMapper.writeValueAsString(m)); } catch (Exception ignored) {}
                         list.add(j);
-                        if (jobId != null) threadSafeActiveIds.add(jobId);
+                        threadSafeActiveIds.add(jobId);
                     }
                 }
             }
@@ -137,8 +141,10 @@ public class ConcurrentJobsSyncStage implements SyncStage {
             if (payload.get("liepin_scraped") instanceof List<?> lpJobs) {
                 for (Object o : lpJobs) {
                     if (o instanceof Map<?, ?> m) {
+                        Object rawJobId = m.get("jobId");
+                        if (rawJobId == null || String.valueOf(rawJobId).isBlank()) continue;
                         Job j = new Job();
-                        String jobId = String.valueOf(m.get("jobId"));
+                        String jobId = String.valueOf(rawJobId).trim();
                         j.setJobId(jobId);
                         j.setTitle((String) m.get("jobName"));
                         j.setCompanyName((String) m.get("compName"));
@@ -149,7 +155,7 @@ public class ConcurrentJobsSyncStage implements SyncStage {
                         j.setDataSource("liepin_scraped");
                         try { j.setRawData(objectMapper.writeValueAsString(m)); } catch (Exception ignored) {}
                         list.add(j);
-                        if (jobId != null) threadSafeActiveIds.add(jobId);
+                        threadSafeActiveIds.add(jobId);
                     }
                 }
             }
@@ -180,7 +186,10 @@ public class ConcurrentJobsSyncStage implements SyncStage {
                 job.setSalaryAvg((salaryRange.minK + salaryRange.maxK) / 2.0);
             }
 
-            Job existing = jobMapper.selectOne(new LambdaQueryWrapper<Job>().eq(Job::getJobId, job.getJobId()));
+            Job existing = jobMapper.selectOne(new LambdaQueryWrapper<Job>()
+                    .eq(Job::getJobId, job.getJobId())
+                    .eq(Job::getPlatform, job.getPlatform())
+                    .last("LIMIT 1"));
             if (existing != null) {
                 existing.setTitle(job.getTitle());
                 existing.setCompanyName(job.getCompanyName());
@@ -193,7 +202,7 @@ public class ConcurrentJobsSyncStage implements SyncStage {
                 existing.setLocation(job.getLocation());
                 existing.setPlatform(job.getPlatform());
                 existing.setRawData(job.getRawData());
-                existing.setRawData2(job.getRawData2());
+                if (job.getRawData2() != null) existing.setRawData2(job.getRawData2());
                 if (job.getEducation() != null) existing.setEducation(job.getEducation());
                 if (job.getExperience() != null) existing.setExperience(job.getExperience());
                 if (job.getCity() != null) existing.setCity(job.getCity());

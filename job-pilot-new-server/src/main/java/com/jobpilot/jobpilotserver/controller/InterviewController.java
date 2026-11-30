@@ -29,7 +29,9 @@ public class InterviewController {
             @RequestParam(required = false, defaultValue = "") String search,
             @RequestParam(required = false, defaultValue = "1") int page,
             @RequestParam(required = false, defaultValue = "50") int pageSize) {
-        Map<String, Object> res = interviewService.getInterviews(jobId, status, search, page, pageSize);
+        int safePage = Math.max(1, page);
+        int safePageSize = Math.min(200, Math.max(1, pageSize));
+        Map<String, Object> res = interviewService.getInterviews(jobId, status, search, safePage, safePageSize);
         return Result.success(res.get("data"), res.get("stats"));
     }
 
@@ -60,9 +62,11 @@ public class InterviewController {
     @GetMapping(value = "/{id}/ics", produces = "text/calendar; charset=utf-8")
     public ResponseEntity<String> getInterviewIcs(@PathVariable String id) {
         String icsContent = interviewService.generateIcs(id);
+        String safeId = id != null ? id.replaceAll("[^a-zA-Z0-9_-]", "") : "export";
+        if (safeId.isEmpty()) safeId = "export";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_TYPE, "text/calendar; charset=utf-8")
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"interview-" + id + ".ics\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"interview-" + safeId + ".ics\"")
                 .body(icsContent);
     }
 

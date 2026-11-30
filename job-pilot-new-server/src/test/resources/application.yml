@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: job-pilot-server-test
+  datasource:
+    driver-class-name: org.sqlite.JDBC
+    url: jdbc:sqlite:${java.io.tmpdir}/jobpilot-test.db?journal_mode=WAL&busy_timeout=10000&foreign_keys=ON
+    hikari:
+      maximum-pool-size: 1
+      minimum-idle: 1
+      connection-init-sql: "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000; PRAGMA foreign_keys=ON;"
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+      data-locations: classpath:data.sql
+
+mybatis-plus:
+  type-handlers-package: com.jobpilot.jobpilotserver.common.config
+  configuration:
+    map-underscore-to-camel-case: false
+  global-config:
+    db-config:
+      id-type: assign_uuid
+      table-underline: false
+
+logging:
+  level:
+    com.jobpilot: warn

@@ -28,7 +28,9 @@ public class QuestionController {
             @RequestParam(required = false) String tag,
             @RequestParam(required = false, defaultValue = "hotness") String sortBy) {
 
-        Map<String, Object> res = questionService.getQuestions(page, pageSize, keyword, domain, tier, tag, sortBy);
+        int safePage = Math.max(1, page);
+        int safePageSize = Math.min(200, Math.max(1, pageSize));
+        Map<String, Object> res = questionService.getQuestions(safePage, safePageSize, keyword, domain, tier, tag, sortBy);
         List<StandardQuestion> data = (List<StandardQuestion>) res.get("data");
         Long total = (Long) res.get("total");
         Boolean hasMore = (Boolean) res.get("hasMore");

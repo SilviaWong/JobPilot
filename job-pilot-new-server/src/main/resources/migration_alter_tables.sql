@@ -14,8 +14,8 @@ ALTER TABLE "Job" ADD COLUMN "skills" TEXT;
 ALTER TABLE "Job" ADD COLUMN "welfareList" TEXT;
 ALTER TABLE "Job" ADD COLUMN "hrName" TEXT;
 ALTER TABLE "Job" ADD COLUMN "hrPosition" TEXT;
-ALTER TABLE "Job" ADD COLUMN "publishDate" TEXT;
-ALTER TABLE "Job" ADD COLUMN "updateDate" TEXT;
+ALTER TABLE "Job" ADD COLUMN "platformPublishTime" TEXT;
+ALTER TABLE "Job" ADD COLUMN "platformUpdateTime" TEXT;
 ALTER TABLE "Job" ADD COLUMN "isHeadhunter" BOOLEAN DEFAULT false;
 ALTER TABLE "Job" ADD COLUMN "clientCompanyName" TEXT;
 

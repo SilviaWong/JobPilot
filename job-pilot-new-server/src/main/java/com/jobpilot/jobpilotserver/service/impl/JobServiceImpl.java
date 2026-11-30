@@ -23,6 +23,7 @@ import com.jobpilot.jobpilotserver.common.result.ResultCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -407,14 +408,21 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Job updateJobStatus(String id, String status, String note) {
-        Job job = jobMapper.selectById(id);
+        Job job = findJobByIdOrJobId(id);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
-        String fromStatus = job.getApplyStatus() != null ? job.getApplyStatus() : (job.getStatus() != null ? job.getStatus() : "normal");
+        boolean isLifecycleStatus = "normal".equalsIgnoreCase(status) || "expired".equalsIgnoreCase(status);
+        String fromStatus = isLifecycleStatus
+                ? (job.getStatus() != null ? job.getStatus() : "normal")
+                : (job.getApplyStatus() != null ? job.getApplyStatus() : "none");
 
-        job.setStatus(status);
-        job.setApplyStatus(status);
+        if (isLifecycleStatus) {
+            job.setStatus(status.toLowerCase(Locale.ROOT));
+        } else {
+            job.setApplyStatus(status);
+        }
         job.setStatusUpdatedAt(LocalDateTime.now());
         if ("applied".equalsIgnoreCase(status) && job.getAppliedAt() == null) {
             job.setAppliedAt(LocalDateTime.now());
@@ -424,7 +432,7 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
 
         if (!Objects.equals(fromStatus, status)) {
             JobStatusLog statusLog = new JobStatusLog();
-            statusLog.setJobRecordId(id);
+            statusLog.setJobRecordId(job.getId());
             statusLog.setFromStatus(fromStatus);
             statusLog.setToStatus(status);
             statusLog.setNote(note);
@@ -434,6 +442,21 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
 
         invalidateRelatedCaches();
         return job;
+    }
+
+    private Job findJobByIdOrJobId(String idOrJobId) {
+        if (idOrJobId == null || idOrJobId.isBlank()) {
+            return null;
+        }
+        Job job = jobMapper.selectById(idOrJobId);
+        if (job == null) {
+            job = jobMapper.selectOne(new LambdaQueryWrapper<Job>().eq(Job::getJobId, idOrJobId).last("LIMIT 1"));
+        }
+        return job;
+    }
+
+    private String resolveCanonicalJobId(Job job) {
+        return (job.getJobId() != null && !job.getJobId().isBlank()) ? job.getJobId() : job.getId();
     }
 
     /**
@@ -552,13 +575,15 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      */
     @Override
     public Map<String, Object> analyzeJob(String jobId) {
-        Job job = jobMapper.selectById(jobId);
+        Job job = findJobByIdOrJobId(jobId);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
-        AiJobResult result = aiJobResultMapper.selectById(jobId);
-        if (result == null) {
+        String canonicalJobId = resolveCanonicalJobId(job);
+        AiJobResult result = aiJobResultMapper.selectById(canonicalJobId);
+        boolean isNew = (result == null);
+        if (isNew) {
             result = new AiJobResult();
-            result.setJobId(jobId);
+            result.setJobId(canonicalJobId);
             result.setCreatedAt(LocalDateTime.now());
         }
 
@@ -578,14 +603,15 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             result.setResultText(parsed.resultText());
             result.setUpdatedAt(LocalDateTime.now());
 
-            if (aiJobResultMapper.selectById(jobId) == null) {
+            if (isNew) {
                 aiJobResultMapper.insert(result);
             } else {
                 aiJobResultMapper.updateById(result);
             }
+            invalidateRelatedCaches();
 
         } catch (Exception e) {
-            log.error("AI Analysis failed for jobId: {}", jobId, e);
+            log.error("AI Analysis failed for jobId: {}", canonicalJobId, e);
             throw new BusinessException(ResultCode.AI_SERVICE_ERROR, "AI Analysis failed: " + e.getMessage());
         }
 
@@ -602,13 +628,15 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      */
     @Override
     public Map<String, Object> generateGreeting(String jobId) {
-        Job job = jobMapper.selectById(jobId);
+        Job job = findJobByIdOrJobId(jobId);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
-        AiJobResult result = aiJobResultMapper.selectById(jobId);
-        if (result == null) {
+        String canonicalJobId = resolveCanonicalJobId(job);
+        AiJobResult result = aiJobResultMapper.selectById(canonicalJobId);
+        boolean isNew = (result == null);
+        if (isNew) {
             result = new AiJobResult();
-            result.setJobId(jobId);
+            result.setJobId(canonicalJobId);
             result.setCreatedAt(LocalDateTime.now());
         }
 
@@ -625,13 +653,13 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             result.setIntro(intro);
             result.setUpdatedAt(LocalDateTime.now());
 
-            if (aiJobResultMapper.selectById(jobId) == null) {
+            if (isNew) {
                 aiJobResultMapper.insert(result);
             } else {
                 aiJobResultMapper.updateById(result);
             }
         } catch (Exception e) {
-            log.error("AI Greeting failed for jobId: {}", jobId, e);
+            log.error("AI Greeting failed for jobId: {}", canonicalJobId, e);
             throw new BusinessException(ResultCode.AI_SERVICE_ERROR, "AI Greeting failed: " + e.getMessage());
         }
 
@@ -648,13 +676,15 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      */
     @Override
     public Map<String, Object> predictQuestions(String jobId) {
-        Job job = jobMapper.selectById(jobId);
+        Job job = findJobByIdOrJobId(jobId);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
-        AiJobResult result = aiJobResultMapper.selectById(jobId);
-        if (result == null) {
+        String canonicalJobId = resolveCanonicalJobId(job);
+        AiJobResult result = aiJobResultMapper.selectById(canonicalJobId);
+        boolean isNew = (result == null);
+        if (isNew) {
             result = new AiJobResult();
-            result.setJobId(jobId);
+            result.setJobId(canonicalJobId);
             result.setCreatedAt(LocalDateTime.now());
         }
 
@@ -671,13 +701,13 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             result.setPredictedQuestions(predictedQuestions);
             result.setUpdatedAt(LocalDateTime.now());
 
-            if (aiJobResultMapper.selectById(jobId) == null) {
+            if (isNew) {
                 aiJobResultMapper.insert(result);
             } else {
                 aiJobResultMapper.updateById(result);
             }
         } catch (Exception e) {
-            log.error("AI Question Prediction failed for jobId: {}", jobId, e);
+            log.error("AI Question Prediction failed for jobId: {}", canonicalJobId, e);
             throw new BusinessException(ResultCode.AI_SERVICE_ERROR, "AI Question Prediction failed: " + e.getMessage());
         }
 

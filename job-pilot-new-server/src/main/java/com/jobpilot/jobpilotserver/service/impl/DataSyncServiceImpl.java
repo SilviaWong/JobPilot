@@ -18,7 +18,6 @@ import com.jobpilot.jobpilotserver.strategy.sync.company.CompanyProcessorStrateg
 import com.jobpilot.jobpilotserver.strategy.sync.job.JobExtractResultDTO;
 import com.jobpilot.jobpilotserver.strategy.sync.job.JobExtractorFactory;
 import com.github.benmanes.caffeine.cache.Cache;
-import com.jobpilot.jobpilotserver.model.vo.CompanyPanoramaVO;
 import com.jobpilot.jobpilotserver.strategy.sync.job.JobExtractorStrategy;
 import com.jobpilot.jobpilotserver.strategy.sync.pipeline.SyncPipelineExecutor;
 import com.jobpilot.jobpilotserver.util.CompanyNameCleaner;
@@ -59,7 +58,20 @@ public class DataSyncServiceImpl implements DataSyncService {
     private final ObjectMapper objectMapper;
     private final Cache<String, Map<String, Object>> dashboardStatsCache;
     private final Cache<String, Map<String, Object>> dashboardFunnelCache;
-    private final Cache<String, CompanyPanoramaVO> companyPanoramaCache;
+    private final Cache<String, List<Map<String, Object>>> companyPanoramaCache;
+
+    public DataSyncServiceImpl(SyncPipelineExecutor syncPipelineExecutor,
+                               JobExtractorFactory jobExtractorFactory,
+                               CompanyProcessorFactory companyProcessorFactory,
+                               JobDetailMapper jobDetailMapper,
+                               JobMapper jobMapper,
+                               CompanyMapper companyMapper,
+                               ZhilianEnrichmentCacheMapper zhilianCacheMapper,
+                               ObjectMapper objectMapper) {
+        this(syncPipelineExecutor, jobExtractorFactory, companyProcessorFactory,
+                jobDetailMapper, jobMapper, companyMapper, zhilianCacheMapper, objectMapper,
+                null, null, null);
+    }
 
     @Autowired
     public DataSyncServiceImpl(SyncPipelineExecutor syncPipelineExecutor,
@@ -72,7 +84,7 @@ public class DataSyncServiceImpl implements DataSyncService {
                                ObjectMapper objectMapper,
                                @Autowired(required = false) @Qualifier("dashboardStatsCache") Cache<String, Map<String, Object>> dashboardStatsCache,
                                @Autowired(required = false) @Qualifier("dashboardFunnelCache") Cache<String, Map<String, Object>> dashboardFunnelCache,
-                               @Autowired(required = false) @Qualifier("companyPanoramaCache") Cache<String, CompanyPanoramaVO> companyPanoramaCache) {
+                               @Autowired(required = false) @Qualifier("companyPanoramaCache") Cache<String, List<Map<String, Object>>> companyPanoramaCache) {
         this.syncPipelineExecutor = syncPipelineExecutor;
         this.jobExtractorFactory = jobExtractorFactory;
         this.companyProcessorFactory = companyProcessorFactory;

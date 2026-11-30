@@ -237,8 +237,9 @@ const fetchData = async (refresh = false) => {
   }
 }
 
-const openJobDrawer = (jobId) => {
-  jobDrawerRef.value?.open(jobId)
+const openJobDrawer = (jobOrId) => {
+  const payload = typeof jobOrId === 'string' ? { id: jobOrId } : jobOrId
+  jobDrawerRef.value?.open(payload)
 }
 
 const handleStatusChanged = () => {

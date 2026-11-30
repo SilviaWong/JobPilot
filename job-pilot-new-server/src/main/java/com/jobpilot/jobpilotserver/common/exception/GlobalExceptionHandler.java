@@ -73,6 +73,6 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public Result<Void> handleException(Exception e) {
         log.error("Unhandled system exception caught:", e);
-        return Result.error(ResultCode.INTERNAL_SERVER_ERROR, "系统繁忙，请稍后重试: " + e.getMessage());
+        return Result.error(ResultCode.INTERNAL_SERVER_ERROR, "系统繁忙，请稍后重试");
     }
 }

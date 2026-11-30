@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -213,28 +214,39 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
      */
     @Override
     public String testAiConnection(Map<String, Object> body) {
-        String url = body.get("url") != null ? (String) body.get("url") : "";
-        String key = body.get("key") != null ? (String) body.get("key") : "";
-        String model = body.get("model") != null ? (String) body.get("model") : "";
+        String url = body.get("url") != null ? String.valueOf(body.get("url")).trim() : "";
+        String key = body.get("key") != null ? String.valueOf(body.get("key")).trim() : "";
+        String model = body.get("model") != null ? String.valueOf(body.get("model")).trim() : "";
+        String profileId = body.get("profileId") != null ? String.valueOf(body.get("profileId")).trim() : "";
 
-        // 如果传入了脱敏 key，从数据库中恢复真实 key
+        // 如果传入了脱敏 key，仅在目标 URL 与已保存配置完全一致时才恢复真实 key，防止向任意第三方 URL 泄露密钥
         if (isMaskedKey(key)) {
+            boolean restored = false;
             AiSettings settings = settingsMapper.selectById("default");
             if (settings != null && settings.getProfiles() != null) {
                 try {
                     JsonNode profiles = objectMapper.readTree(settings.getProfiles());
                     if (profiles.isArray()) {
                         for (JsonNode p : profiles) {
+                            String pId = p.path("id").asText("");
                             String pKey = p.path("key").asText("");
-                            String pUrl = p.path("url").asText("");
-                            String pModel = p.path("model").asText("");
-                            if (maskApiKey(pKey).equals(key) || (pUrl.equals(url) && pModel.equals(model))) {
+                            String pUrl = p.path("url").asText("").trim();
+                            boolean idMatches = !profileId.isEmpty() && profileId.equals(pId);
+                            boolean urlMatches = !pUrl.isEmpty() && pUrl.equals(url);
+                            boolean keyMatches = !pKey.isEmpty() && maskApiKey(pKey).equals(key);
+                            if (urlMatches && (keyMatches || idMatches)) {
                                 key = pKey;
+                                restored = true;
                                 break;
                             }
                         }
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    log.warn("Failed to parse saved AI profiles during connection test: {}", e.getMessage());
+                }
+            }
+            if (!restored) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "脱敏密钥与已保存的接口地址不匹配，请重新输入完整 API Key");
             }
         }
 
@@ -248,15 +260,39 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
 
         // 校验三要素是否完备
         if (url.isEmpty() || key.isEmpty() || model.isEmpty()) {
-            throw new RuntimeException("缺少必要参数 (url, key, model)");
+            throw new BusinessException(ResultCode.PARAM_ERROR, "缺少必要参数 (url, key, model)");
         }
+
+        validateLlmEndpointUrl(url);
 
         try {
             // 发送一条极简的 Hello 测试指令验证连通性
             String res = llmClient.callAI("You are a helpful assistant.", "Say 'Hello' in one word.", url, key, model);
             return "AI 连接成功！模型响应: " + res;
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
-            throw new RuntimeException("AI 测试连通失败: " + e.getMessage());
+            throw new BusinessException(ResultCode.INTERNAL_SERVER_ERROR, "AI 测试连通失败: " + e.getMessage());
+        }
+    }
+
+    private void validateLlmEndpointUrl(String rawUrl) {
+        try {
+            URI uri = URI.create(rawUrl);
+            String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+            String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+            if (host.isEmpty()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "无效的接口地址: 缺少主机名");
+            }
+            boolean isLocalhost = "localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+            if (!"https".equals(scheme) && !("http".equals(scheme) && isLocalhost)) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "接口地址仅支持 HTTPS（本地服务允许 http://localhost 或 http://127.0.0.1）");
+            }
+            if (host.startsWith("169.254.") || "metadata.google.internal".equals(host)) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "不允许访问云元数据或链路本地地址");
+            }
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "接口地址格式不合法: " + rawUrl);
         }
     }
 }

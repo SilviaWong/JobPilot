@@ -36,8 +36,10 @@ public class CompanyController {
         if (refresh) {
             companyService.invalidatePanoramaCache();
         }
+        int safePage = Math.max(1, page);
+        int safePageSize = Math.min(200, Math.max(1, pageSize));
         String effectiveCity = (cityFilter != null && !cityFilter.isEmpty() && !"all".equalsIgnoreCase(cityFilter)) ? cityFilter : city;
-        Map<String, Object> res = companyService.getCompanies(page, pageSize, query, status, agencyFilter, platformFilter, effectiveCity);
+        Map<String, Object> res = companyService.getCompanies(safePage, safePageSize, query, status, agencyFilter, platformFilter, effectiveCity);
         List<Object> data = (List<Object>) res.get("data");
         Integer total = (Integer) res.get("total");
         return Result.success(data, total != null ? total.longValue() : 0L, (Boolean) res.get("hasMore"));

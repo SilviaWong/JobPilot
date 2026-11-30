@@ -381,7 +381,7 @@
 </template>
 
 <script setup>
-import { shallowRef, ref, computed, onMounted, onUnmounted, watch, inject } from 'vue'
+import { shallowRef, triggerRef, ref, computed, onMounted, onUnmounted, watch, inject } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { JobStatus } from '~/utils/enums'
@@ -637,7 +637,7 @@ const handleBatchAiDiagnosis = async () => {
   
   if (isSelectedMode) {
     const selectedPendingJobs = jobList.value.filter(
-      job => selectedJobIds.value.includes(job.jobId) && 
+      job => (selectedJobIds.value.includes(job.id) || selectedJobIds.value.includes(job.jobId)) && 
       (!job.aiResult || job.aiResult.score === null || job.aiResult.score === undefined)
     )
     
@@ -677,6 +677,7 @@ const handleBatchAiDiagnosis = async () => {
         })
         if (res && res.success && res.data) {
           job.aiResult = res.data
+          triggerRef(jobList)
           successCount++
         } else {
           failedJobIds.add(job.jobId)
@@ -944,7 +945,7 @@ const handleBatchOpenUrls = async () => {
           action: 'OPEN_BACKGROUND_TAB', 
           url: autoCloseUrl,
           closeDelay
-        }, '*')
+        }, window.location.origin)
       }
       
       // 等待随机间隔后再打开下一个：1500ms ~ 3500ms（1.5 ~ 3.5 秒，时间不要太久且有随机抖动）
@@ -1191,6 +1192,7 @@ const handleAiDiagnosis = async (job) => {
     if (res && res.success && res.data) {
       ElMessage.success('AI诊断完成')
       job.aiResult = res.data
+      triggerRef(jobList)
     } else {
       ElMessage.error(res?.error || 'AI诊断失败')
     }
@@ -1313,7 +1315,9 @@ const saveUnsuitableTags = async () => {
         currentTaggingJob.value.tags = [...selectedTags.value]
         
         if (!filterShowHidden.value) {
-          jobList.value = jobList.value.filter(j => j.jobId !== currentTaggingJob.value.jobId)
+          jobList.value = jobList.value.filter(j => j.id !== currentTaggingJob.value.id)
+        } else {
+          triggerRef(jobList)
         }
         
         unsuitableModalVisible.value = false
@@ -1378,6 +1382,10 @@ onMounted(() => {
 onUnmounted(() => {
   if (observer) {
     observer.disconnect()
+  }
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
   }
   batchCancelled.value = true
   batchOpenCancelled.value = true

@@ -388,7 +388,7 @@ public class JobAgentTools {
                         new LambdaQueryWrapper<Company>().eq(Company::getCompanyName, job.getCompanyName()).last("LIMIT 1")
                 );
                 List<Interview> interviews = interviewMapper.selectList(
-                        new LambdaQueryWrapper<Interview>().eq(Interview::getJobId, job.getJobId()).orderByDesc(Interview::getTime)
+                        new LambdaQueryWrapper<Interview>().eq(Interview::getJobId, job.getId()).orderByDesc(Interview::getTime)
                 );
 
                 Map<String, Object> res = new HashMap<>();
@@ -658,6 +658,10 @@ public class JobAgentTools {
 
                 if (jobId == null || toStatus == null) {
                     return Map.of("error", "jobId 和 toStatus 均为必填参数");
+                }
+                Set<String> allowedStatuses = Set.of("none", "to-apply", "applied", "interview-1", "interview-2", "offer", "rejected");
+                if (!allowedStatuses.contains(toStatus)) {
+                    return Map.of("error", "不支持的目标状态: " + toStatus + "，允许值: " + allowedStatuses);
                 }
 
                 Job job = jobMapper.selectOne(new LambdaQueryWrapper<Job>().eq(Job::getJobId, jobId));
@@ -932,8 +936,8 @@ public class JobAgentTools {
             public Object execute(Map<String, Object> params, AgentContext context) {
                 String keyword = params != null ? (String) params.get("keyword") : null;
                 int limit = 5;
-                if (params != null && params.get("limit") != null) {
-                    limit = ((Number) params.get("limit")).intValue();
+                if (params != null && params.get("limit") instanceof Number n) {
+                    limit = Math.min(20, Math.max(1, n.intValue()));
                 }
 
                 LambdaQueryWrapper<StandardQuestion> qw = new LambdaQueryWrapper<>();
@@ -947,12 +951,20 @@ public class JobAgentTools {
                 qw.last("LIMIT " + limit);
                 List<StandardQuestion> questions = standardQuestionMapper.selectList(qw);
 
+                Map<String, List<String>> variantsByQuestionId = new HashMap<>();
+                if (!questions.isEmpty()) {
+                    List<String> questionIds = questions.stream().map(StandardQuestion::getId).toList();
+                    List<QuestionVariant> allVariants = questionVariantMapper.selectList(
+                            new LambdaQueryWrapper<QuestionVariant>().in(QuestionVariant::getStandardQuestionId, questionIds)
+                    );
+                    for (QuestionVariant v : allVariants) {
+                        variantsByQuestionId.computeIfAbsent(v.getStandardQuestionId(), k -> new ArrayList<>()).add(v.getTitle());
+                    }
+                }
+
                 List<Map<String, Object>> qList = new ArrayList<>();
                 for (StandardQuestion q : questions) {
-                    List<QuestionVariant> variants = questionVariantMapper.selectList(
-                            new LambdaQueryWrapper<QuestionVariant>().eq(QuestionVariant::getStandardQuestionId, q.getId())
-                    );
-                    List<String> variantTitles = variants.stream().map(QuestionVariant::getTitle).toList();
+                    List<String> variantTitles = variantsByQuestionId.getOrDefault(q.getId(), Collections.emptyList());
 
                     Map<String, Object> qMap = new HashMap<>();
                     qMap.put("id", q.getId());

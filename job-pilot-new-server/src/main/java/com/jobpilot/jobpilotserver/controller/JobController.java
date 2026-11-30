@@ -38,7 +38,9 @@ public class JobController {
             @RequestParam(required = false, defaultValue = "all") String hrActiveFilter,
             @RequestParam(required = false, defaultValue = "updatedAt") String sortBy) {
 
-        Map<String, Object> res = jobService.getJobs(page, pageSize, status, filterFavoritesOnly,
+        int safePage = Math.max(1, page);
+        int safePageSize = Math.min(200, Math.max(1, pageSize));
+        Map<String, Object> res = jobService.getJobs(safePage, safePageSize, status, filterFavoritesOnly,
                 filterShowHidden, filterShowBlacklisted, platform, education, keyword, aiDiagnosisFilter,
                 headhunterFilter, city, salaryFilter, lifecycleFilter, hrActiveFilter, sortBy);
 
