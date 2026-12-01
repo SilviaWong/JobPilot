@@ -11,6 +11,7 @@ public class Result<T> {
     private Boolean hasMore;
     private Object stats;
     private Object meta;
+    private Object tabCounts;
     private Integer count;
 
     public Boolean getSuccess() { return success; }
@@ -29,6 +30,8 @@ public class Result<T> {
     public void setStats(Object stats) { this.stats = stats; }
     public Object getMeta() { return meta; }
     public void setMeta(Object meta) { this.meta = meta; }
+    public Object getTabCounts() { return tabCounts; }
+    public void setTabCounts(Object tabCounts) { this.tabCounts = tabCounts; }
     public Integer getCount() { return count; }
     public void setCount(Integer count) { this.count = count; }
 

@@ -10,6 +10,8 @@ import java.util.Map;
 public interface CompanyService extends IService<Company> {
     Map<String, Object> getCompanies(int page, int pageSize, String query);
     Map<String, Object> getCompanies(int page, int pageSize, String query, String status, String agencyFilter, String platformFilter, String cityFilter);
+    Map<String, Object> getCompanies(int page, int pageSize, String query, String status, String agencyFilter, String platformFilter, String cityFilter,
+                                     String viewTab, String sortBy, boolean showBlacklisted, boolean includeTabCounts);
     List<Company> getAllCompanies();
     List<BlacklistedCompany> getBlacklist();
     boolean addBlacklist(String companyName, String reason);

@@ -67,7 +67,7 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
             try {
                 // 默认提供 DeepSeek 模型的配置模板
                 List<Map<String, String>> defaultProfiles = List.of(
-                        Map.of("id", "1", "name", "DeepSeek", "url", "https://api.deepseek.com/v1", "model", "deepseek-chat", "key", "")
+                        Map.of("id", "1", "name", "DeepSeek", "mode", "openai", "url", "https://api.deepseek.com/v1", "model", "deepseek-chat", "key", "")
                 );
                 settings.setProfiles(objectMapper.writeValueAsString(defaultProfiles));
             } catch (Exception e) {
@@ -94,6 +94,10 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
                     Map<String, Object> copy = new HashMap<>(p);
                     String rawKey = (String) copy.get("key");
                     copy.put("key", maskApiKey(rawKey));
+                    if (copy.get("mode") == null || String.valueOf(copy.get("mode")).isBlank()) {
+                        String m = String.valueOf(copy.getOrDefault("model", "")).toLowerCase(Locale.ROOT);
+                        copy.put("mode", m.contains("gemini") ? "gemini" : (m.contains("claude") ? "claude" : "openai"));
+                    }
                     maskedProfiles.add(copy);
                 }
             }
@@ -217,6 +221,7 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
         String url = body.get("url") != null ? String.valueOf(body.get("url")).trim() : "";
         String key = body.get("key") != null ? String.valueOf(body.get("key")).trim() : "";
         String model = body.get("model") != null ? String.valueOf(body.get("model")).trim() : "";
+        String mode = body.get("mode") != null ? String.valueOf(body.get("mode")).trim() : "";
         String profileId = body.get("profileId") != null ? String.valueOf(body.get("profileId")).trim() : "";
 
         // 如果传入了脱敏 key，仅在目标 URL 与已保存配置完全一致时才恢复真实 key，防止向任意第三方 URL 泄露密钥
@@ -251,11 +256,12 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
         }
 
         // 若前端没有显式传递参数，则从数据库中读取当前激活的配置项进行测试
-        if (url.isEmpty() || key.isEmpty() || model.isEmpty()) {
+        if (url.isEmpty() || key.isEmpty() || model.isEmpty() || mode.isEmpty()) {
             Map<String, String> activeProfile = getActiveProfile();
             if (url.isEmpty()) url = activeProfile.getOrDefault("url", "");
             if (key.isEmpty()) key = activeProfile.getOrDefault("key", "");
             if (model.isEmpty()) model = activeProfile.getOrDefault("model", "");
+            if (mode.isEmpty()) mode = activeProfile.getOrDefault("mode", "auto");
         }
 
         // 校验三要素是否完备
@@ -267,7 +273,7 @@ public class AiSettingsServiceImpl extends ServiceImpl<AiSettingsMapper, AiSetti
 
         try {
             // 发送一条极简的 Hello 测试指令验证连通性
-            String res = llmClient.callAI("You are a helpful assistant.", "Say 'Hello' in one word.", url, key, model);
+            String res = llmClient.callAI("You are a helpful assistant.", "Say 'Hello' in one word.", url, key, model, mode);
             return "AI 连接成功！模型响应: " + res;
         } catch (BusinessException e) {
             throw e;

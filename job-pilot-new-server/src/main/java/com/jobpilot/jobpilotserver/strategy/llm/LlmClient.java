@@ -16,10 +16,13 @@ import org.springframework.web.client.RestTemplate;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 @Component
 public class LlmClient {
+    private static final Pattern VERSION_SEGMENT_PATTERN = Pattern.compile(".*/v\\d+(/.*)?$");
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
@@ -36,34 +39,60 @@ public class LlmClient {
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
-    public AiResponseParser.ExtractedAiResponse callAiWithReasoning(String systemPrompt, String userPrompt, String apiUrl, String apiKey, String model) throws Exception {
+    public AiResponseParser.ExtractedAiResponse callAiWithReasoning(
+            String systemPrompt, String userPrompt, String apiUrl, String apiKey, String model) throws Exception {
+        return callAiWithReasoning(systemPrompt, userPrompt, apiUrl, apiKey, model, "auto");
+    }
+
+    public AiResponseParser.ExtractedAiResponse callAiWithReasoning(
+            String systemPrompt, String userPrompt, String apiUrl, String apiKey, String model, String mode) throws Exception {
         String finalUrl = apiUrl.trim();
-        String lowerModel = model.toLowerCase();
-        boolean isClaude = lowerModel.contains("claude") || finalUrl.contains("anthropic");
-        boolean isGemini = lowerModel.contains("gemini");
+        String lowerModel = model != null ? model.toLowerCase(Locale.ROOT) : "";
+        String requestedMode = mode != null ? mode.trim().toLowerCase(Locale.ROOT) : "auto";
+
+        String resolvedMode;
+        if ("gemini".equals(requestedMode) || "claude".equals(requestedMode) || "openai".equals(requestedMode)) {
+            resolvedMode = requestedMode;
+        } else {
+            boolean isClaude = (lowerModel.contains("claude") || finalUrl.contains("anthropic")) && !finalUrl.contains("chat/completions");
+            boolean isGemini = !isClaude && lowerModel.contains("gemini") && !finalUrl.contains("chat/completions");
+            resolvedMode = isClaude ? "claude" : (isGemini ? "gemini" : "openai");
+        }
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
 
         Map<String, Object> reqBody = new HashMap<>();
 
-        if (isClaude && !finalUrl.contains("chat/completions")) {
+        if ("claude".equals(resolvedMode)) {
+            if (!finalUrl.contains("/messages") && !finalUrl.contains("chat/completions")) {
+                finalUrl = finalUrl.replaceAll("/+$", "").replaceAll("/v1$", "") + "/v1/messages";
+            }
             headers.set("x-api-key", apiKey);
             headers.set("anthropic-version", "2023-06-01");
             reqBody.put("model", model);
             reqBody.put("max_tokens", 2500);
-            reqBody.put("system", systemPrompt);
+            if (systemPrompt != null && !systemPrompt.isEmpty()) {
+                reqBody.put("system", systemPrompt);
+            }
             reqBody.put("messages", List.of(Map.of("role", "user", "content", userPrompt)));
-        } else if (isGemini && !finalUrl.contains("chat/completions")) {
-            if (!finalUrl.contains(":generateContent")) {
-                finalUrl = finalUrl.replaceAll("/$", "") + "/v1beta/models/" + model + ":generateContent";
+        } else if ("gemini".equals(resolvedMode)) {
+            if (!finalUrl.contains(":generateContent") && !finalUrl.contains("chat/completions")) {
+                finalUrl = finalUrl.replaceAll("/+$", "") + "/v1beta/models/" + model + ":generateContent";
             }
             headers.set("x-goog-api-key", apiKey);
-            reqBody.put("systemInstruction", Map.of("parts", List.of(Map.of("text", systemPrompt))));
+            if (systemPrompt != null && !systemPrompt.isEmpty()) {
+                reqBody.put("systemInstruction", Map.of("parts", List.of(Map.of("text", systemPrompt))));
+            }
             reqBody.put("contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", userPrompt)))));
         } else {
+            finalUrl = finalUrl.replaceAll("/responses/?$", "");
             if (!finalUrl.contains("chat/completions")) {
-                finalUrl = finalUrl.replaceAll("/+$", "") + "/chat/completions";
+                finalUrl = finalUrl.replaceAll("/+$", "");
+                if (!VERSION_SEGMENT_PATTERN.matcher(finalUrl).matches()) {
+                    finalUrl = finalUrl + "/v1";
+                }
+                finalUrl = finalUrl + "/chat/completions";
             }
             headers.setBearerAuth(apiKey);
             reqBody.put("model", model);
@@ -94,6 +123,10 @@ public class LlmClient {
     }
 
     public String callAI(String systemPrompt, String userPrompt, String apiUrl, String apiKey, String model) throws Exception {
-        return callAiWithReasoning(systemPrompt, userPrompt, apiUrl, apiKey, model).content();
+        return callAiWithReasoning(systemPrompt, userPrompt, apiUrl, apiKey, model, "auto").content();
+    }
+
+    public String callAI(String systemPrompt, String userPrompt, String apiUrl, String apiKey, String model, String mode) throws Exception {
+        return callAiWithReasoning(systemPrompt, userPrompt, apiUrl, apiKey, model, mode).content();
     }
 }

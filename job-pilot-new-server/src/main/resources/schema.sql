@@ -252,3 +252,15 @@ CREATE TABLE IF NOT EXISTS "ZhilianEnrichmentCache" (
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL
 );
+
+-- 15. 企业背调、面试准备与 Offer 核实档案表
+CREATE TABLE IF NOT EXISTS "company_notes" (
+    "companyName" TEXT NOT NULL PRIMARY KEY,
+    "businessModel" TEXT,
+    "riskChecklist" TEXT,
+    "interviewPrep" TEXT,
+    "offerNotes" TEXT,
+    "aiBrief" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

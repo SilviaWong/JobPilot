@@ -140,10 +140,43 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
                                        String platform, String education, String keyword, String aiDiagnosisFilter,
                                        String headhunterFilter, String city, String salaryFilter,
                                        String lifecycleFilter, String hrActiveFilter, String sortBy) {
-        QueryWrapper<Job> queryWrapper = new QueryWrapper<>();
+        return getJobs(page, pageSize, status, filterFavoritesOnly, filterShowHidden, filterShowBlacklisted,
+                platform, education, keyword, aiDiagnosisFilter, headhunterFilter, city, salaryFilter,
+                lifecycleFilter, hrActiveFilter, sortBy, "", null, false, false);
+    }
 
-        // 1. 隐藏与状态过滤逻辑
-        if (Boolean.TRUE.equals(filterShowHidden)) {
+    @Override
+    public Map<String, Object> getJobs(int page, int pageSize, String status, Boolean filterFavoritesOnly,
+                                       Boolean filterShowHidden, Boolean filterShowBlacklisted,
+                                       String platform, String education, String keyword, String aiDiagnosisFilter,
+                                       String headhunterFilter, String city, String salaryFilter,
+                                       String lifecycleFilter, String hrActiveFilter, String sortBy,
+                                       String viewTab, Integer minAiScore, boolean includeTabCounts,
+                                       boolean filterMissingBossDetail) {
+        QueryWrapper<Job> queryWrapper = new QueryWrapper<>();
+        LocalDateTime date30dAgo = LocalDateTime.now().minusDays(30);
+        int effectiveMinAiScore = minAiScore != null
+                ? Math.max(0, minAiScore)
+                : ("recommended".equalsIgnoreCase(viewTab) ? 65 : 0);
+
+        // 1. 分层视图 Tab 与隐藏/状态过滤逻辑
+        if ("recommended".equalsIgnoreCase(viewTab)) {
+            queryWrapper.and(w -> w.eq("isHidden", false).or().isNull("isHidden"))
+                    .eq("status", "normal")
+                    .ge("lastSeen", date30dAgo)
+                    .and(w -> w.isNull("hrActiveLevel").or().ne("hrActiveLevel", "zombie"));
+        } else if ("active".equalsIgnoreCase(viewTab)) {
+            queryWrapper.and(w -> w.eq("isHidden", false).or().isNull("isHidden"))
+                    .eq("status", "normal")
+                    .ge("lastSeen", date30dAgo);
+        } else if ("favorites".equalsIgnoreCase(viewTab)) {
+            queryWrapper.and(w -> w.eq("isFavorited", true)
+                    .or(w2 -> w2.isNotNull("applyStatus").ne("applyStatus", "").ne("applyStatus", "none")));
+        } else if ("archived".equalsIgnoreCase(viewTab)) {
+            queryWrapper.and(w -> w.eq("isHidden", true)
+                    .or().eq("status", "expired")
+                    .or().lt("lastSeen", date30dAgo));
+        } else if (Boolean.TRUE.equals(filterShowHidden)) {
             // 查看回收站/隐藏职位：展示主动隐藏的或已过期的职位
             queryWrapper.and(w -> w.eq("isHidden", true).or().eq("status", "expired"));
         } else if ("all".equalsIgnoreCase(status)) {
@@ -272,13 +305,19 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
             }
         }
 
-        // 12. 数据库级 AI 诊断状态过滤 (消除内存分页反模式，确保分页数量完全准确)
+        // 12. 数据库级 AI 诊断状态、AI 最低分与缺失 Boss 详情过滤
         if (aiDiagnosisFilter != null && !"all".equalsIgnoreCase(aiDiagnosisFilter)) {
             if ("diagnosed".equalsIgnoreCase(aiDiagnosisFilter)) {
                 queryWrapper.inSql("jobId", "SELECT jobId FROM AiJobResult");
             } else if ("undiagnosed".equalsIgnoreCase(aiDiagnosisFilter)) {
                 queryWrapper.notInSql("jobId", "SELECT jobId FROM AiJobResult");
             }
+        }
+        if (effectiveMinAiScore > 0) {
+            queryWrapper.inSql("jobId", "SELECT jobId FROM AiJobResult WHERE score >= " + effectiveMinAiScore);
+        }
+        if (filterMissingBossDetail) {
+            queryWrapper.notInSql("jobId", "SELECT jobId FROM job_details WHERE platform = 'Boss直聘'");
         }
 
         // 13. 排序逻辑 (全量对齐前端所有排序维度)
@@ -380,7 +419,143 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
         res.put("data", detailVOList);
         res.put("total", resultPage.getTotal());
         res.put("hasMore", (page * pageSize) < resultPage.getTotal());
+        if (includeTabCounts) {
+            res.put("tabCounts", computeJobTabCounts(blacklistedNames, date30dAgo));
+        }
         return res;
+    }
+
+    private Map<String, Long> computeJobTabCounts(Set<String> blacklistedNames, LocalDateTime date30dAgo) {
+        Map<String, Long> counts = new LinkedHashMap<>();
+
+        QueryWrapper<Job> recW = new QueryWrapper<Job>()
+                .and(w -> w.eq("isHidden", false).or().isNull("isHidden"))
+                .eq("status", "normal")
+                .ge("lastSeen", date30dAgo)
+                .and(w -> w.isNull("hrActiveLevel").or().ne("hrActiveLevel", "zombie"))
+                .inSql("jobId", "SELECT jobId FROM AiJobResult WHERE score >= 65");
+        if (blacklistedNames != null && !blacklistedNames.isEmpty()) {
+            recW.notIn("companyName", blacklistedNames);
+        }
+        counts.put("recommended", jobMapper.selectCount(recW));
+
+        QueryWrapper<Job> actW = new QueryWrapper<Job>()
+                .and(w -> w.eq("isHidden", false).or().isNull("isHidden"))
+                .eq("status", "normal")
+                .ge("lastSeen", date30dAgo);
+        if (blacklistedNames != null && !blacklistedNames.isEmpty()) {
+            actW.notIn("companyName", blacklistedNames);
+        }
+        counts.put("active", jobMapper.selectCount(actW));
+
+        QueryWrapper<Job> favW = new QueryWrapper<Job>()
+                .and(w -> w.eq("isFavorited", true)
+                        .or(w2 -> w2.isNotNull("applyStatus").ne("applyStatus", "").ne("applyStatus", "none")));
+        counts.put("favorites", jobMapper.selectCount(favW));
+
+        QueryWrapper<Job> archW = new QueryWrapper<Job>()
+                .and(w -> w.eq("isHidden", true)
+                        .or().eq("status", "expired")
+                        .or().lt("lastSeen", date30dAgo));
+        counts.put("archived", jobMapper.selectCount(archW));
+
+        return counts;
+    }
+
+    @Override
+    public Map<String, Object> getRefreshQueue(String scope, String platform, int staleDays, int limit) {
+        String safeScope = (scope != null && !scope.isBlank()) ? scope.trim() : "high_value";
+        int safeStaleDays = Math.max(0, staleDays);
+        int safeLimit = Math.min(50, Math.max(1, limit));
+        LocalDateTime staleCutoff = LocalDateTime.now().minusDays(safeStaleDays);
+
+        Set<String> blacklistedNames = blacklistedCompanyCache.get("all_blacklisted", k ->
+                blacklistedCompanyMapper.selectList(null).stream()
+                        .map(BlacklistedCompany::getCompanyName)
+                        .collect(Collectors.toSet()));
+
+        QueryWrapper<Job> qw = new QueryWrapper<Job>()
+                .select("id", "jobId", "title", "companyName", "companyFullName", "clientCompanyName",
+                        "platform", "lastSeen", "isFavorited", "applyStatus", "hrActiveLevel", "jobUrl")
+                .eq("status", "normal")
+                .and(w -> w.eq("isHidden", false).or().isNull("isHidden"))
+                .lt("lastSeen", staleCutoff)
+                .isNotNull("jobUrl")
+                .orderByAsc("lastSeen");
+
+        if (platform != null && !platform.isBlank() && !"all".equalsIgnoreCase(platform)) {
+            qw.eq("platform", platform);
+        }
+
+        List<Job> candidates = jobMapper.selectList(qw);
+        Map<String, Integer> aiScoreMap = new HashMap<>();
+        aiJobResultMapper.selectList(new QueryWrapper<AiJobResult>().select("jobId", "score")).forEach(r -> {
+            if (r.getJobId() != null && r.getScore() != null) {
+                aiScoreMap.put(r.getJobId(), r.getScore());
+            }
+        });
+
+        List<Map<String, Object>> enriched = new ArrayList<>();
+        for (Job job : candidates) {
+            String url = job.getJobUrl() != null ? job.getJobUrl().trim() : "";
+            if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
+            if (blacklistedNames != null && !blacklistedNames.isEmpty()) {
+                if ((job.getCompanyName() != null && blacklistedNames.contains(job.getCompanyName()))
+                        || (job.getCompanyFullName() != null && blacklistedNames.contains(job.getCompanyFullName()))
+                        || (job.getClientCompanyName() != null && blacklistedNames.contains(job.getClientCompanyName()))) {
+                    continue;
+                }
+            }
+
+            Integer aiScore = aiScoreMap.get(job.getJobId());
+            boolean isTracking = Boolean.TRUE.equals(job.getIsFavorited())
+                    || (job.getApplyStatus() != null && !job.getApplyStatus().isBlank() && !"none".equalsIgnoreCase(job.getApplyStatus()));
+            boolean isHighScore = aiScore != null && aiScore >= 65;
+
+            if ("high_value".equalsIgnoreCase(safeScope) && !isTracking && !isHighScore) {
+                continue;
+            }
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", job.getId());
+            item.put("jobId", job.getJobId());
+            item.put("title", job.getTitle());
+            item.put("companyName", (job.getCompanyFullName() != null && !job.getCompanyFullName().isBlank())
+                    ? job.getCompanyFullName() : job.getCompanyName());
+            item.put("platform", job.getPlatform());
+            item.put("lastSeen", job.getLastSeen());
+            item.put("isFavorited", Boolean.TRUE.equals(job.getIsFavorited()));
+            item.put("applyStatus", job.getApplyStatus());
+            item.put("aiScore", aiScore);
+            item.put("isTracking", isTracking);
+            item.put("isHighScore", isHighScore);
+            item.put("jobUrl", url);
+            enriched.add(item);
+        }
+
+        enriched.sort((a, b) -> {
+            boolean trackA = Boolean.TRUE.equals(a.get("isTracking"));
+            boolean trackB = Boolean.TRUE.equals(b.get("isTracking"));
+            if (trackA != trackB) return trackA ? -1 : 1;
+            boolean highA = Boolean.TRUE.equals(a.get("isHighScore"));
+            boolean highB = Boolean.TRUE.equals(b.get("isHighScore"));
+            if (highA != highB) return highA ? -1 : 1;
+            LocalDateTime tA = (LocalDateTime) a.get("lastSeen");
+            LocalDateTime tB = (LocalDateTime) b.get("lastSeen");
+            if (tA == null && tB == null) return 0;
+            if (tA == null) return -1;
+            if (tB == null) return 1;
+            return tA.compareTo(tB);
+        });
+
+        int totalPending = enriched.size();
+        List<Map<String, Object>> batch = enriched.subList(0, Math.min(safeLimit, totalPending));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalPending", totalPending);
+        result.put("batchCount", batch.size());
+        result.put("jobs", batch);
+        return result;
     }
 
     /**
@@ -573,8 +748,28 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      * @param jobId 职位 ID
      * @return 包含诊断结果实体的 Map
      */
+    private String resolveCandidateResume(String resumeProfileId) {
+        if (resumeProfileId != null && !resumeProfileId.isBlank()) {
+            ResumeProfile profile = resumeProfileMapper.selectById(resumeProfileId.trim());
+            if (profile != null && profile.getContent() != null && !profile.getContent().isBlank()) {
+                return profile.getContent();
+            }
+        }
+        ResumeProfile defaultProfile = resumeProfileMapper.selectOne(
+                new LambdaQueryWrapper<ResumeProfile>().eq(ResumeProfile::getIsDefault, true).last("LIMIT 1"));
+        if (defaultProfile != null && defaultProfile.getContent() != null && !defaultProfile.getContent().isBlank()) {
+            return defaultProfile.getContent();
+        }
+        return resumeService.getResumeText();
+    }
+
     @Override
     public Map<String, Object> analyzeJob(String jobId) {
+        return analyzeJob(jobId, null);
+    }
+
+    @Override
+    public Map<String, Object> analyzeJob(String jobId, String resumeProfileId) {
         Job job = findJobByIdOrJobId(jobId);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
@@ -589,12 +784,25 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
 
         try {
             Map<String, String> aiConfig = getActiveAiProfile();
-            String resume = resumeService.getResumeText();
+            String resume = resolveCandidateResume(resumeProfileId);
 
-            String systemPrompt = "You are a professional HR and technical interviewer. Analyze the job description against the user's resume. Return a JSON with score (0-100), matchLevel (A, B, C, D), and resultText.";
-            String userPrompt = "Job Info: " + job.getTitle() + " - " + job.getRawData() + "\nResume: " + resume;
+            String systemPrompt = """
+                    你现在是一位严格的招聘评估专家。请对比求职者简历与职位JD，严格按照以下五维标准评分(0-100分)：
+                    - 技能匹配度(25分)
+                    - 经验相关性(25分)
+                    - 教育背景(20分)
+                    - 成就与项目(20分)
+                    - 软技能与文化(10分)
+                    无论评分结果如何，必须列出至少3个不匹配点或潜在风险点，并给出3个具体改进建议。
+                    请严格返回 JSON 格式：{"score": 总分整数(0-100), "matchLevel": "高匹配|中匹配|低匹配|不建议", "resultText": "包含五维评分理由、[技能,经验,教育,项目,软技能] 列表及3条具体改进建议的 Markdown 文本"}。
+                    """;
+            String jobContent = (job.getJobDesc() != null && !job.getJobDesc().isBlank()) ? job.getJobDesc() : job.getRawData();
+            String userPrompt = "目标职位: " + job.getTitle() + " @ " + job.getCompanyName()
+                    + "\n薪资: " + job.getSalary() + " | 地点: " + job.getLocation()
+                    + "\n职位描述:\n" + jobContent + "\n\n候选人简历:\n" + resume;
 
-            String aiResponse = llmClient.callAI(systemPrompt, userPrompt, aiConfig.get("url"), aiConfig.get("key"), aiConfig.get("model"));
+            String aiResponse = llmClient.callAI(systemPrompt, userPrompt,
+                    aiConfig.get("url"), aiConfig.get("key"), aiConfig.get("model"), aiConfig.get("mode"));
 
             // 使用 LlmResponseParser 鲁棒解析（支持 markdown 剥离、裸 JSON 匹配与语义正则兜底）
             LlmResponseParser.DiagnosisResult parsed = LlmResponseParser.parseDiagnosis(aiResponse, objectMapper);
@@ -628,6 +836,11 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      */
     @Override
     public Map<String, Object> generateGreeting(String jobId) {
+        return generateGreeting(jobId, null);
+    }
+
+    @Override
+    public Map<String, Object> generateGreeting(String jobId, String resumeProfileId) {
         Job job = findJobByIdOrJobId(jobId);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
@@ -642,12 +855,15 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
 
         try {
             Map<String, String> aiConfig = getActiveAiProfile();
-            String resume = resumeService.getResumeText();
+            String resume = resolveCandidateResume(resumeProfileId);
 
-            String systemPrompt = "You are helping a candidate write a short, professional greeting message to a recruiter on a job platform. Keep it under 50 words.";
-            String userPrompt = "Job: " + job.getTitle() + "\nResume: " + resume;
+            String systemPrompt = "你是一位专业求职顾问。请结合目标岗位 JD 与候选人简历，以第一人称撰写一段 100 字以内、专业且直击痛点的招聘平台打招呼语。只输出招呼语正文，不要包含多余解释。";
+            String jobContent = (job.getJobDesc() != null && !job.getJobDesc().isBlank()) ? job.getJobDesc() : job.getRawData();
+            String userPrompt = "职位: " + job.getTitle() + " @ " + job.getCompanyName()
+                    + "\nJD:\n" + jobContent + "\n\n简历:\n" + resume;
 
-            String rawIntro = llmClient.callAI(systemPrompt, userPrompt, aiConfig.get("url"), aiConfig.get("key"), aiConfig.get("model"));
+            String rawIntro = llmClient.callAI(systemPrompt, userPrompt,
+                    aiConfig.get("url"), aiConfig.get("key"), aiConfig.get("model"), aiConfig.get("mode"));
             String intro = LlmResponseParser.cleanText(rawIntro);
 
             result.setIntro(intro);
@@ -676,6 +892,11 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
      */
     @Override
     public Map<String, Object> predictQuestions(String jobId) {
+        return predictQuestions(jobId, null);
+    }
+
+    @Override
+    public Map<String, Object> predictQuestions(String jobId, String resumeProfileId) {
         Job job = findJobByIdOrJobId(jobId);
         if (job == null) throw new BusinessException(ResultCode.JOB_NOT_FOUND);
 
@@ -690,12 +911,15 @@ public class JobServiceImpl extends ServiceImpl<JobMapper, Job> implements JobSe
 
         try {
             Map<String, String> aiConfig = getActiveAiProfile();
-            String resume = resumeService.getResumeText();
+            String resume = resolveCandidateResume(resumeProfileId);
 
-            String systemPrompt = "You are an expert interviewer. Based on the job description and the candidate's resume, predict 3-5 technical or behavioral questions that are likely to be asked.";
-            String userPrompt = "Job: " + job.getTitle() + " - " + job.getRawData() + "\nResume: " + resume;
+            String systemPrompt = "你是一位资深技术面试官。请结合目标岗位 JD 和候选人简历，预测 5 道最有可能在面试中被深挖的技术或项目问题，并给出每道题的简明答题要点（Markdown 格式）。";
+            String jobContent = (job.getJobDesc() != null && !job.getJobDesc().isBlank()) ? job.getJobDesc() : job.getRawData();
+            String userPrompt = "职位: " + job.getTitle() + " @ " + job.getCompanyName()
+                    + "\nJD:\n" + jobContent + "\n\n简历:\n" + resume;
 
-            String rawQuestions = llmClient.callAI(systemPrompt, userPrompt, aiConfig.get("url"), aiConfig.get("key"), aiConfig.get("model"));
+            String rawQuestions = llmClient.callAI(systemPrompt, userPrompt,
+                    aiConfig.get("url"), aiConfig.get("key"), aiConfig.get("model"), aiConfig.get("mode"));
             String predictedQuestions = LlmResponseParser.cleanText(rawQuestions);
 
             result.setPredictedQuestions(predictedQuestions);

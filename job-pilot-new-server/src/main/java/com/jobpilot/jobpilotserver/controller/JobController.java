@@ -33,22 +33,46 @@ public class JobController {
             @RequestParam(defaultValue = "all") String aiDiagnosisFilter,
             @RequestParam(required = false, defaultValue = "all") String headhunterFilter,
             @RequestParam(required = false, defaultValue = "all") String city,
+            @RequestParam(required = false) String cityCode,
             @RequestParam(required = false, defaultValue = "all") String salaryFilter,
             @RequestParam(required = false, defaultValue = "all") String lifecycleFilter,
             @RequestParam(required = false, defaultValue = "all") String hrActiveFilter,
-            @RequestParam(required = false, defaultValue = "updatedAt") String sortBy) {
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false, defaultValue = "") String viewTab,
+            @RequestParam(required = false) Integer minAiScore,
+            @RequestParam(required = false, defaultValue = "false") boolean includeTabCounts,
+            @RequestParam(required = false, defaultValue = "false") boolean filterMissingBossDetail) {
 
         int safePage = Math.max(1, page);
         int safePageSize = Math.min(200, Math.max(1, pageSize));
+        String effectiveCity = (cityCode != null && !cityCode.isBlank() && !"all".equalsIgnoreCase(cityCode)) ? cityCode : city;
+        String effectiveSortBy = (sortBy != null && !sortBy.isBlank())
+                ? sortBy
+                : ("recommended".equalsIgnoreCase(viewTab) ? "aiScoreDesc" : "updatedAt");
+
         Map<String, Object> res = jobService.getJobs(safePage, safePageSize, status, filterFavoritesOnly,
                 filterShowHidden, filterShowBlacklisted, platform, education, keyword, aiDiagnosisFilter,
-                headhunterFilter, city, salaryFilter, lifecycleFilter, hrActiveFilter, sortBy);
+                headhunterFilter, effectiveCity, salaryFilter, lifecycleFilter, hrActiveFilter, effectiveSortBy,
+                viewTab, minAiScore, includeTabCounts, filterMissingBossDetail);
 
         List<Object> data = (List<Object>) res.get("data");
         Long total = (Long) res.get("total");
         Boolean hasMore = (Boolean) res.get("hasMore");
 
-        return Result.success(data, total, hasMore);
+        Result<List<Object>> result = Result.success(data, total, hasMore);
+        if (res.containsKey("tabCounts")) {
+            result.setTabCounts(res.get("tabCounts"));
+        }
+        return result;
+    }
+
+    @GetMapping("/refresh-queue")
+    public Result<Map<String, Object>> getRefreshQueue(
+            @RequestParam(defaultValue = "high_value") String scope,
+            @RequestParam(defaultValue = "all") String platform,
+            @RequestParam(defaultValue = "7") int staleDays,
+            @RequestParam(defaultValue = "20") int limit) {
+        return Result.success(jobService.getRefreshQueue(scope, platform, staleDays, limit));
     }
 
     @GetMapping("/kanban")
@@ -112,21 +136,24 @@ public class JobController {
     @PostMapping("/analyze")
     public Result<Object> analyzeJob(@RequestBody JobAiAnalyzeRequest request) {
         String jobId = request != null ? request.getJobId() : null;
-        Map<String, Object> res = jobService.analyzeJob(jobId);
+        String resumeProfileId = request != null ? request.getResumeProfileId() : null;
+        Map<String, Object> res = jobService.analyzeJob(jobId, resumeProfileId);
         return Result.success(res.get("data"));
     }
 
     @PostMapping("/generate-greeting")
     public Result<Object> generateGreeting(@RequestBody JobAiAnalyzeRequest request) {
         String jobId = request != null ? request.getJobId() : null;
-        Map<String, Object> res = jobService.generateGreeting(jobId);
+        String resumeProfileId = request != null ? request.getResumeProfileId() : null;
+        Map<String, Object> res = jobService.generateGreeting(jobId, resumeProfileId);
         return Result.success(res.get("data"));
     }
 
     @PostMapping("/predict-questions")
     public Result<Object> predictQuestions(@RequestBody JobAiAnalyzeRequest request) {
         String jobId = request != null ? request.getJobId() : null;
-        Map<String, Object> res = jobService.predictQuestions(jobId);
+        String resumeProfileId = request != null ? request.getResumeProfileId() : null;
+        Map<String, Object> res = jobService.predictQuestions(jobId, resumeProfileId);
         return Result.success(res.get("data"));
     }
 

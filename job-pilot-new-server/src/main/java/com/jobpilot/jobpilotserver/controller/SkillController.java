@@ -23,7 +23,7 @@ public class SkillController {
         return Result.success(skillService.getSkills());
     }
 
-    @PostMapping
+    @PostMapping({"", "/index"})
     public Result<AiSkill> createSkill(@RequestBody AiSkill skill) {
         return Result.success(skillService.createSkill(skill));
     }

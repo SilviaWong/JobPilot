@@ -5,7 +5,9 @@ import com.jobpilot.jobpilotserver.model.dto.CompanyBlacklistRequest;
 import com.jobpilot.jobpilotserver.model.dto.CompanyMergeRequest;
 import com.jobpilot.jobpilotserver.model.entity.BlacklistedCompany;
 import com.jobpilot.jobpilotserver.model.entity.Company;
+import com.jobpilot.jobpilotserver.service.CompanyNoteService;
 import com.jobpilot.jobpilotserver.service.CompanyService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -16,9 +18,17 @@ import java.util.Map;
 public class CompanyController {
 
     private final CompanyService companyService;
+    private final CompanyNoteService companyNoteService;
 
     public CompanyController(CompanyService companyService) {
+        this(companyService, null);
+    }
+
+    @Autowired
+    public CompanyController(CompanyService companyService,
+                             @Autowired(required = false) CompanyNoteService companyNoteService) {
         this.companyService = companyService;
+        this.companyNoteService = companyNoteService;
     }
 
     @GetMapping
@@ -31,6 +41,10 @@ public class CompanyController {
             @RequestParam(required = false, defaultValue = "all") String platformFilter,
             @RequestParam(required = false, defaultValue = "all") String city,
             @RequestParam(required = false) String cityFilter,
+            @RequestParam(required = false, defaultValue = "") String viewTab,
+            @RequestParam(required = false) String sortBy,
+            @RequestParam(required = false, defaultValue = "false") boolean showBlacklisted,
+            @RequestParam(required = false, defaultValue = "false") boolean includeTabCounts,
             @RequestParam(required = false, defaultValue = "false") boolean refresh) {
 
         if (refresh) {
@@ -39,10 +53,20 @@ public class CompanyController {
         int safePage = Math.max(1, page);
         int safePageSize = Math.min(200, Math.max(1, pageSize));
         String effectiveCity = (cityFilter != null && !cityFilter.isEmpty() && !"all".equalsIgnoreCase(cityFilter)) ? cityFilter : city;
-        Map<String, Object> res = companyService.getCompanies(safePage, safePageSize, query, status, agencyFilter, platformFilter, effectiveCity);
+        String effectiveSortBy = (sortBy != null && !sortBy.isBlank())
+                ? sortBy
+                : ("recommended".equalsIgnoreCase(viewTab) ? "maxAiScore"
+                    : ("active".equalsIgnoreCase(viewTab) ? "activeJobs" : "totalJobs"));
+
+        Map<String, Object> res = companyService.getCompanies(safePage, safePageSize, query, status, agencyFilter,
+                platformFilter, effectiveCity, viewTab, effectiveSortBy, showBlacklisted, includeTabCounts);
         List<Object> data = (List<Object>) res.get("data");
         Integer total = (Integer) res.get("total");
-        return Result.success(data, total != null ? total.longValue() : 0L, (Boolean) res.get("hasMore"));
+        Result<List<Object>> result = Result.success(data, total != null ? total.longValue() : 0L, (Boolean) res.get("hasMore"));
+        if (res.containsKey("tabCounts")) {
+            result.setTabCounts(res.get("tabCounts"));
+        }
+        return result;
     }
 
     @PutMapping("/agency")
@@ -80,5 +104,20 @@ public class CompanyController {
         String targetName = request != null ? request.getTargetName() : null;
         List<String> sourceNames = request != null ? request.getSourceNames() : null;
         return Result.success(companyService.mergeCompanies(targetName, sourceNames));
+    }
+
+    @GetMapping("/note")
+    public Result<Map<String, Object>> getCompanyNote(@RequestParam String companyName) {
+        return Result.success(companyNoteService.getCompanyNote(companyName));
+    }
+
+    @PutMapping("/note")
+    public Result<Map<String, Object>> saveCompanyNote(@RequestBody Map<String, Object> body) {
+        return Result.success(companyNoteService.saveCompanyNote(body));
+    }
+
+    @PostMapping("/ai-brief")
+    public Result<Map<String, Object>> generateCompanyAiBrief(@RequestBody Map<String, Object> body) {
+        return Result.success(companyNoteService.generateCompanyAiBrief(body));
     }
 }

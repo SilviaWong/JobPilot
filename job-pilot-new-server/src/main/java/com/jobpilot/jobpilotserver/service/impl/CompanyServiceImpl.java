@@ -218,6 +218,12 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
 
     @Override
     public Map<String, Object> getCompanies(int page, int pageSize, String query, String status, String agencyFilter, String platformFilter, String cityFilter) {
+        return getCompanies(page, pageSize, query, status, agencyFilter, platformFilter, cityFilter, "", "totalJobs", false, false);
+    }
+
+    @Override
+    public Map<String, Object> getCompanies(int page, int pageSize, String query, String status, String agencyFilter, String platformFilter, String cityFilter,
+                                            String viewTab, String sortBy, boolean showBlacklisted, boolean includeTabCounts) {
         if (jobMapper == null || aiJobResultMapper == null) {
             // 降级使用单表查询
             Page<Company> companyPage = new Page<>(page, pageSize);
@@ -235,19 +241,23 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
             return res;
         }
 
-        String cacheKey = (status != null && !status.trim().isEmpty()) ? status.trim().toLowerCase() : "normal";
+        String effectiveStatus = "all".equalsIgnoreCase(viewTab)
+                ? "all"
+                : ((status != null && !status.trim().isEmpty()) ? status.trim().toLowerCase() : "normal");
         List<Map<String, Object>> finalArray;
         if (companyPanoramaCache != null) {
-            finalArray = companyPanoramaCache.get(cacheKey, k -> buildCompanyPanorama(k));
+            finalArray = companyPanoramaCache.get(effectiveStatus, k -> buildCompanyPanorama(k));
         } else {
-            finalArray = buildCompanyPanorama(cacheKey);
+            finalArray = buildCompanyPanorama(effectiveStatus);
         }
 
         // 过滤筛选 (针对内存中已预聚合并缓存的 finalArray 跑流式过滤，耗时通常 < 1ms)
         String searchStr = query != null ? query.trim().toLowerCase() : "";
         String agency = (agencyFilter != null && !agencyFilter.isEmpty()) ? agencyFilter : "direct";
 
-        List<Map<String, Object>> filtered = finalArray.stream().filter(c -> {
+        List<Map<String, Object>> baseFiltered = finalArray.stream().filter(c -> {
+            if (!showBlacklisted && Boolean.TRUE.equals(c.get("isBlacklisted"))) return false;
+
             boolean isAgency = Boolean.TRUE.equals(c.get("isAgency"));
             if ("direct".equalsIgnoreCase(agency) && isAgency) return false;
             if ("agency".equalsIgnoreCase(agency) && !isAgency) return false;
@@ -278,6 +288,63 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
             return true;
         }).collect(Collectors.toList());
 
+        Map<String, Integer> tabCounts = null;
+        if (includeTabCounts) {
+            List<Map<String, Object>> allSource = "all".equals(effectiveStatus)
+                    ? finalArray
+                    : (companyPanoramaCache != null ? companyPanoramaCache.get("all", k -> buildCompanyPanorama(k)) : buildCompanyPanorama("all"));
+            int recCount = 0;
+            int actCount = 0;
+            int allCount = 0;
+            for (Map<String, Object> c : allSource) {
+                if (!showBlacklisted && Boolean.TRUE.equals(c.get("isBlacklisted"))) continue;
+                boolean isAgency = Boolean.TRUE.equals(c.get("isAgency"));
+                if ("direct".equalsIgnoreCase(agency) && isAgency) continue;
+                if ("agency".equalsIgnoreCase(agency) && !isAgency) continue;
+                allCount++;
+                int activeJobs = c.get("activeJobsCount") instanceof Number n ? n.intValue() : 0;
+                if (activeJobs > 0) actCount++;
+                if (Boolean.TRUE.equals(c.get("hasRecommendedJob"))) recCount++;
+            }
+            tabCounts = new LinkedHashMap<>();
+            tabCounts.put("recommended", recCount);
+            tabCounts.put("active", actCount);
+            tabCounts.put("all", allCount);
+        }
+
+        List<Map<String, Object>> filtered = baseFiltered;
+        if ("recommended".equalsIgnoreCase(viewTab)) {
+            filtered = baseFiltered.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.get("hasRecommendedJob")))
+                    .collect(Collectors.toList());
+        } else if ("active".equalsIgnoreCase(viewTab)) {
+            filtered = baseFiltered.stream()
+                    .filter(c -> (c.get("activeJobsCount") instanceof Number n ? n.intValue() : 0) > 0)
+                    .collect(Collectors.toList());
+        }
+
+        String effectiveSort = (sortBy != null && !sortBy.isBlank()) ? sortBy : "totalJobs";
+        filtered = new ArrayList<>(filtered);
+        if ("maxAiScore".equalsIgnoreCase(effectiveSort)) {
+            filtered.sort((a, b) -> {
+                int sA = a.get("maxAiScore") instanceof Number n ? n.intValue() : 0;
+                int sB = b.get("maxAiScore") instanceof Number n ? n.intValue() : 0;
+                if (sB != sA) return Integer.compare(sB, sA);
+                int aA = a.get("activeJobsCount") instanceof Number n ? n.intValue() : 0;
+                int aB = b.get("activeJobsCount") instanceof Number n ? n.intValue() : 0;
+                return Integer.compare(aB, aA);
+            });
+        } else if ("activeJobs".equalsIgnoreCase(effectiveSort)) {
+            filtered.sort((a, b) -> {
+                int aA = a.get("activeJobsCount") instanceof Number n ? n.intValue() : 0;
+                int aB = b.get("activeJobsCount") instanceof Number n ? n.intValue() : 0;
+                if (aB != aA) return Integer.compare(aB, aA);
+                return Integer.compare(((List<?>) b.get("jobs")).size(), ((List<?>) a.get("jobs")).size());
+            });
+        } else {
+            filtered.sort((a, b) -> Integer.compare(((List<?>) b.get("jobs")).size(), ((List<?>) a.get("jobs")).size()));
+        }
+
         int total = filtered.size();
         int startIndex = Math.max(0, (page - 1) * pageSize);
         int endIndex = Math.min(total, startIndex + pageSize);
@@ -287,6 +354,9 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
         res.put("data", paginated);
         res.put("total", total);
         res.put("hasMore", endIndex < total);
+        if (tabCounts != null) {
+            res.put("tabCounts", tabCounts);
+        }
         return res;
     }
 
@@ -307,8 +377,8 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
         jobWrapper.select(
                 "id", "jobId", "title", "companyName", "companyFullName",
                 "salary", "location", "city", "platform", "isHeadhunter",
-                "clientCompanyName", "status", "isHidden", "tags",
-                "createdAt", "firstSeen"
+                "clientCompanyName", "status", "applyStatus", "isHidden", "isFavorited", "tags",
+                "hrActiveLevel", "salaryAvg", "createdAt", "firstSeen", "lastSeen"
         );
         jobWrapper.ne("status", "deleted");
         if ("normal".equalsIgnoreCase(status) || status == null || status.isEmpty()) {
@@ -485,15 +555,42 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
             jobItem.put("applyStatus", job.getApplyStatus());
             jobItem.put("status", job.getStatus());
             jobItem.put("isHidden", Boolean.TRUE.equals(job.getIsHidden()));
+            jobItem.put("isFavorited", Boolean.TRUE.equals(job.getIsFavorited()));
+            jobItem.put("hrActiveLevel", job.getHrActiveLevel());
+            jobItem.put("salaryAvg", job.getSalaryAvg());
             jobItem.put("firstSeen", job.getFirstSeen());
+            jobItem.put("lastSeen", job.getLastSeen());
             jobItem.put("createdAt", job.getCreatedAt());
             jobItem.put("tags", parseJsonList(job.getTags()));
-            jobItem.put("aiResult", aiResultMap.get(job.getJobId()));
+            AiJobResult aiRes = aiResultMap.get(job.getJobId());
+            jobItem.put("aiResult", aiRes);
             boolean isBlacklisted = blacklistedSet.contains(job.getCompanyName())
                     || (job.getCompanyFullName() != null && blacklistedSet.contains(job.getCompanyFullName()))
                     || (job.getClientCompanyName() != null && blacklistedSet.contains(job.getClientCompanyName()))
                     || blacklistedSet.contains(nodeKey);
             jobItem.put("isBlacklisted", isBlacklisted);
+
+            if (isBlacklisted) {
+                node.isBlacklisted = true;
+            }
+            if (aiRes != null && aiRes.getScore() != null && aiRes.getScore() > node.maxAiScore) {
+                node.maxAiScore = aiRes.getScore();
+            }
+            LocalDateTime cutoff30d = LocalDateTime.now().minusDays(30);
+            boolean isRecentActive = !Boolean.TRUE.equals(job.getIsHidden())
+                    && "normal".equalsIgnoreCase(job.getStatus())
+                    && (job.getLastSeen() == null || !job.getLastSeen().isBefore(cutoff30d));
+            if (isRecentActive) {
+                node.activeJobsCount++;
+                boolean notZombie = !"zombie".equalsIgnoreCase(job.getHrActiveLevel());
+                if (notZombie && aiRes != null && aiRes.getScore() != null && aiRes.getScore() >= 65) {
+                    node.hasRecommendedJob = true;
+                }
+            }
+            if (Boolean.TRUE.equals(job.getIsFavorited())
+                    || (job.getApplyStatus() != null && !job.getApplyStatus().isBlank() && !"none".equalsIgnoreCase(job.getApplyStatus()))) {
+                node.hasRecommendedJob = true;
+            }
 
             node.jobs.add(jobItem);
         }
@@ -508,6 +605,10 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
             compObj.put("sourcePlatform", node.sourcePlatform);
             compObj.put("companyId", node.companyId);
             compObj.put("isAgency", node.isAgency);
+            compObj.put("isBlacklisted", node.isBlacklisted);
+            compObj.put("maxAiScore", node.maxAiScore);
+            compObj.put("activeJobsCount", node.activeJobsCount);
+            compObj.put("hasRecommendedJob", node.hasRecommendedJob);
             compObj.put("industry", node.industry);
             compObj.put("scale", node.scale);
             compObj.put("stage", node.stage);
@@ -576,6 +677,10 @@ public class CompanyServiceImpl extends ServiceImpl<CompanyMapper, Company> impl
         Map<String, Integer> cityMap = new LinkedHashMap<>();
         int headhunterJobsCount = 0;
         int directJobsCount = 0;
+        boolean isBlacklisted = false;
+        int maxAiScore = 0;
+        int activeJobsCount = 0;
+        boolean hasRecommendedJob = false;
     }
 
     public static class PlatformStat {

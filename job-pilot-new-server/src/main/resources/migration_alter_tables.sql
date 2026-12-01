@@ -52,3 +52,15 @@ CREATE TABLE IF NOT EXISTS "job_status_logs" (
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "job_status_logs_jobRecordId_fkey" FOREIGN KEY ("jobRecordId") REFERENCES "Job" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
+
+-- 4. 企业背调、面试准备与 Offer 核实档案表
+CREATE TABLE IF NOT EXISTS "company_notes" (
+    "companyName" TEXT NOT NULL PRIMARY KEY,
+    "businessModel" TEXT,
+    "riskChecklist" TEXT,
+    "interviewPrep" TEXT,
+    "offerNotes" TEXT,
+    "aiBrief" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
